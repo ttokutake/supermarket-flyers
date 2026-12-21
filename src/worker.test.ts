@@ -1,19 +1,13 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { accessPlan, members } from "../infra/access/access";
 import { sources } from "./official";
 import { serve } from "./worker";
 
 const env = {
   FLYERS_MODE: "live",
-  ACCESS_AUD: "fixture",
-  ACCESS_OWNER_EMAIL: "owner@example.invalid",
-  ACCESS_PARTNER_EMAIL: "partner@example.invalid",
   FUJI_PDF: "enabled",
 };
 const origin = "https://flyers.invalid";
-const context = (email = env.ACCESS_OWNER_EMAIL, aud = env.ACCESS_AUD) => ({
-  access: { aud, getIdentity: async () => ({ email }) },
-});
+const authenticated = { access: { aud: "fixture" } };
 const files: Parameters<typeof serve>[3] = {
   "/index.html": ["text/html", "home"],
   "/assets/index.js": ["text/javascript", "app"],
@@ -36,35 +30,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("Access は Worker 全体を指定し、同一の IdP と家族2人に限る", () => {
-  const id = "0".repeat(32);
-  const google = "1".repeat(32);
-  const app = accessPlan(env, id, google);
-  expect(app.destinations).toEqual([{ type: "worker", worker_id: id }]);
-  expect(app.allowed_idps).toEqual([google]);
-  expect(app.policies).toEqual([
-    {
-      name: "Household",
-      precedence: 1,
-      decision: "allow",
-      include: [env.ACCESS_OWNER_EMAIL, env.ACCESS_PARTNER_EMAIL].map(
-        (email) => ({ email: { email } }),
-      ),
-      require: [{ login_method: { id: google } }],
-      exclude: [],
-    },
-  ]);
-  expect(() => accessPlan(env, "", google)).toThrow();
-  expect(() => accessPlan(env, id, "")).toThrow();
-  for (const value of [
-    "",
-    "*@example.invalid",
-    env.ACCESS_OWNER_EMAIL.toUpperCase(),
-  ])
-    expect(() => members({ ...env, ACCESS_PARTNER_EMAIL: value })).toThrow();
-});
-
-test("静的ファイル・一覧・PDF の全てで Access を先に検証する", async () => {
+test("未認証のリクエストはヘッダーにかかわらず全経路で拒否する", async () => {
   vi.stubGlobal("fetch", vi.fn());
   for (const path of [
     "/",
@@ -73,46 +39,37 @@ test("静的ファイル・一覧・PDF の全てで Access を先に検証す�
     "/listing/yokado",
     "/listing/inageya",
     "/listing/fuji",
+    "/unknown",
   ]) {
     const req = path === "/listing/fuji" ? post() : new Request(origin + path);
     req.headers.set(
       "Cf-Access-Authenticated-User-Email",
-      env.ACCESS_OWNER_EMAIL,
+      "owner@example.invalid",
     );
     req.headers.set("Cf-Access-Jwt-Assertion", "unverified");
-    for (const ctx of [
-      {},
-      context("third@example.invalid"),
-      context(undefined, "other"),
-      {
-        access: {
-          aud: env.ACCESS_AUD,
-          getIdentity: async () => {
-            throw Error();
-          },
-        },
-      },
-    ]) {
-      const r = await serve(req, env, ctx, files);
+    for (const config of [{}, env]) {
+      const r = await serve(req, config, {}, files);
       expect(r.status).toBe(403);
       expect(r.body).toBeNull();
     }
-    for (const key of [
-      "ACCESS_AUD",
-      "ACCESS_OWNER_EMAIL",
-      "ACCESS_PARTNER_EMAIL",
-    ])
-      expect(
-        (await serve(req, { ...env, [key]: "" }, context(), files)).status,
-      ).toBe(403);
-    if (!path.startsWith("/listing/"))
-      for (const email of members(env)) {
-        const r = await serve(req, env, context(email), files);
-        expect(r.status).toBe(200);
-        expect(r.headers.get("cache-control")).toBe("private, no-store");
-      }
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("Access 認証済みなら追加の登録なしで表示し、同一オリジンの制限は維持する", async () => {
+  vi.stubGlobal("fetch", vi.fn());
+  for (const path of ["/", ...Object.keys(files)]) {
+    const r = await serve(
+      new Request(origin + path),
+      env,
+      authenticated,
+      files,
+    );
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("private, no-store");
   }
   for (const req of [
+    new Request("http://flyers.invalid/"),
     new Request(`${origin}/listing/fuji`),
     post({ Origin: "https://other.invalid" }),
     post({ "Sec-Fetch-Site": "cross-site" }),
@@ -123,17 +80,17 @@ test("静的ファイル・一覧・PDF の全てで Access を先に検証す�
       headers: post().headers,
     }),
   ])
-    expect((await serve(req, env, context(), files)).status).toBe(403);
+    expect((await serve(req, env, authenticated, files)).status).toBe(403);
   expect(fetch).not.toHaveBeenCalled();
 });
 
 test("既定は認証必須のデモで、実在の配信先や本番アセットへは進めない", async () => {
   vi.stubGlobal("fetch", vi.fn());
   for (const mode of [undefined, "demo", "LIVE", ""]) {
-    const config = { ...env, FLYERS_MODE: mode };
+    const config = mode === undefined ? {} : { FLYERS_MODE: mode };
     const req = new Request(origin);
     expect((await serve(req, config, {}, files)).status).toBe(403);
-    const response = await serve(req, config, context(), files);
+    const response = await serve(req, config, authenticated, files);
     const html = await response.text();
     expect(response.status).toBe(200);
     expect(html).toContain("デモ");
@@ -157,7 +114,9 @@ test("既定は認証必須のデモで、実在の配信先や本番アセッ�
           }),
       ),
     ])
-      expect((await serve(request, config, context(), files)).status).toBe(403);
+      expect((await serve(request, config, authenticated, files)).status).toBe(
+        403,
+      );
   }
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -207,13 +166,13 @@ test("Worker の状態なしで掲載号と版を確認し、1時間後と更新
         "X-Flyer-Refresh": refresh ? "1" : "0",
       }),
       env,
-      context(),
+      authenticated,
       files,
     );
   const disabled = await serve(
     post(),
     { ...env, FUJI_PDF: undefined },
-    context(),
+    authenticated,
     files,
   );
   expect(disabled.status).toBe(503);
