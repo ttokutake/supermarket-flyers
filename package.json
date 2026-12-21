@@ -1,0 +1,28 @@
+{
+  "name": "supermarket-flyers",
+  "description": "Supermarket Flyers · スーパーのチラシ",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite --port 5188 --strictPort",
+    "check": "biome ci . && tsc --noEmit && vitest run src && knip --files && node infra/plan.mjs",
+    "infra:plan": "node infra/plan.mjs",
+    "build": "vite build --base ./",
+    "build:worker": "vite build --base ./ --outDir .worker/site && node infra/package-worker.mjs",
+    "preview": "vite preview --host 127.0.0.1 --port 4188 --strictPort",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
+    "knip": "6.57.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
+    "vitest": "4.1.12"
+  }
+}

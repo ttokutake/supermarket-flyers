@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: https://content.hatobase.jp https://yap-pd.yaoko-net.com/assets/flyer/; frame-src https://inageya-web.net https://www.mirainochirashi.net/shellgarden/; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#faf8f1">
+  <title>スーパーのチラシ｜Supermarket Flyers</title>
+  <meta name="application-name" content="スーパーのチラシ">
+  <meta name="description" content="浦和駅周辺のスーパー5店のチラシを見比べる">
+  <link rel="icon" href="./src/basket.svg">
+  <link rel="stylesheet" href="./src/style.css">
+  <link rel="stylesheet" href="./src/today.css">
+  <script type="module" src="./src/today.ts"></script>
+</head>
+<body class="today">
+  <header>
+    <h1><img src="./src/basket.svg" alt="">スーパーのチラシ<img class="friends" src="./src/pets.svg" alt=""></h1>
+    <button type="button" id="refresh">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6"/></svg>更新
+    </button>
+  </header>
+  <main>
+    <div role="tablist" aria-label="スーパー"></div>
+    <article id="shop" role="tabpanel">
+      <div class="source">
+        <div><h2>ヤオコー 浦和パルコ店</h2><p id="origin">ヤオコー公式チラシ</p></div>
+        <a id="official" href="https://yap-pd.yaoko-net.com/app/flyer/1188/">
+          公式で開く
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg>
+        </a>
+      </div>
+      <div id="notice" role="status">公式チラシを読み込んでいます…</div>
+      <div id="alternative" hidden>
+        <div id="scene" aria-hidden="true"></div>
+        <p id="reason"></p>
+        <a id="go" href="https://yap-pd.yaoko-net.com/app/flyer/1188/">公式チラシを開く</a>
+      </div>
+      <div class="tools" id="controls" hidden>
+        <div>
+          <button type="button" id="previous" aria-label="前の面">‹</button>
+          <output id="position" aria-label="表示面"></output>
+          <button type="button" id="next" aria-label="次の面">›</button>
+        </div>
+        <div>
+          <button type="button" id="smaller" aria-label="縮小">−</button>
+          <button type="button" id="fit" aria-label="幅に合わせる">100%</button>
+          <button type="button" id="bigger" aria-label="拡大">＋</button>
+        </div>
+      </div>
+      <div id="view"></div>
+      <nav id="themes" aria-label="浦和店の特集" hidden></nav>
+    </article>
+  </main>
+</body>
+</html>

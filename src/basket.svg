@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 52">
+<title>買い物かご</title>
+<g stroke="#193f35" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
+<path fill="#92bf69" d="M13 27C-1 14 4 8 11 15 8 2 19 3 19 16 25 7 29 17 22 25Z"/>
+<path fill="#ffc45c" d="M23 25 35 6C40-1 49 5 45 12L34 30Z"/>
+<path d="m35 7 4 3m-8 3 4 3" stroke="#b86330"/>
+<circle cx="25" cy="20" r="8" fill="#ff7151"/>
+<path d="m21 13 3 1 1-4"/>
+<path fill="#ffb741" d="M5 25h42l-5 20H10Z"/>
+<rect x="2" y="21" width="48" height="6" rx="3" fill="#ffe29a"/>
+<path d="m16 32 1 8m9-8v8m10-8-1 8"/>
+</g></svg>

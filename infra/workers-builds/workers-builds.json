@@ -1,0 +1,14 @@
+{
+  "repository": "ttokutake/supermarket-flyers",
+  "enabled": false,
+  "expected": {
+    "branch_includes": ["main"],
+    "branch_excludes": [],
+    "path_includes": ["*"],
+    "path_excludes": [],
+    "root_directory": "/",
+    "build_caching_enabled": false,
+    "build_command": "pnpm run build:worker",
+    "deploy_command": "exit 1"
+  }
+}

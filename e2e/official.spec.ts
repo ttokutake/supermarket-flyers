@@ -1,0 +1,312 @@
+import { expect, test } from "@playwright/test";
+import { gardenPrint, sources } from "../src/official";
+import { stores } from "../src/stores";
+
+for (const [width, height] of [
+  [320, 568],
+  [390, 844],
+  [1440, 900],
+]) {
+  test(`${width}px 公式表示、更新、失敗時の導線`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height });
+    await page.clock.setFixedTime(new Date("2026-12-21T00:00:00+09:00"));
+    const outside: string[] = [];
+    let broken = false;
+    let refresh = 0;
+    let yaokoLoads = 0;
+    const yaokoBase = "https://yap-pd.yaoko-net.com/assets/flyer/10/";
+    await page.route("**/*", (route) => {
+      const url = route.request().url();
+      if (url === `${baseURL}listing/yaoko`) {
+        yaokoLoads++;
+        return route.fulfill({
+          json: {
+            period: "12/17〜12/31",
+            images: [
+              `${yaokoBase}flyer_H_0_1.jpg`,
+              `${yaokoBase}flyer_H_1_1.jpg`,
+            ],
+          },
+        });
+      }
+      if (url === `${baseURL}listing/yokado`) {
+        refresh++;
+        return route.fulfill({
+          json: {
+            period: "1/1〜1/3",
+            images: [
+              `https://content.hatobase.jp/flyer_details/${refresh}/main_image_sample.progressive.jpeg`,
+            ],
+          },
+        });
+      }
+      if (
+        url === `${baseURL}listing/inageya` ||
+        url === `${baseURL}listing/fuji`
+      )
+        return route.fulfill({ status: 503, json: {} });
+      if (url.startsWith(String(baseURL))) return route.continue();
+      outside.push(url);
+      if (url === gardenPrint)
+        return route.fulfill({
+          contentType: "text/html",
+          body: "<p>Sample</p>",
+        });
+      if (
+        url.startsWith(yaokoBase) ||
+        (url.startsWith("https://content.hatobase.jp/") && !broken)
+      )
+        return route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1300"><rect width="100%" height="100%" fill="navy"/></svg>',
+        });
+      return route.abort();
+    });
+    await page.goto("/");
+    await expect(page.getByRole("tab")).toHaveText([
+      "ヨーカドー",
+      "ザ・ガーデン",
+      "富士ガーデン",
+      "ヤオコー",
+      "いなげや",
+    ]);
+    await expect(page.locator("#yaoko")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.locator("#controls")).toBeVisible();
+    await expect(page.locator("#view iframe")).toHaveCount(0);
+    await expect(page.locator("#origin")).toContainText("12/17〜12/31");
+    expect(outside).toEqual([`${yaokoBase}flyer_H_0_1.jpg`]);
+    await page.locator("#next").click();
+    await expect(page.locator("#position")).toHaveText("裏面");
+    await expect(page.locator("#view img")).toHaveAttribute(
+      "src",
+      `${yaokoBase}flyer_H_1_1.jpg`,
+    );
+    await page.locator("#bigger").click();
+    await expect(page.locator("#fit")).toHaveText("150%");
+    await page.locator("#previous").click();
+    await expect(page.locator("#position")).toHaveText("表面");
+    await page.locator("#refresh").click();
+    await expect.poll(() => yaokoLoads).toBe(2);
+    for (const store of stores) {
+      await page.locator(`#${store.id}`).click();
+      await expect(page.locator("#official")).toHaveAttribute(
+        "href",
+        sources[store.id],
+      );
+      await expect(page.locator("#official")).toBeInViewport();
+      if (store.id === "garden") {
+        await expect(page.locator("#themes a")).toHaveCount(2);
+        await expect(page.locator("#view iframe")).toHaveAttribute(
+          "src",
+          gardenPrint,
+        );
+        await expect(page.locator("#official")).toHaveAccessibleName(
+          "公式で開く",
+        );
+        await expect(
+          page.locator("#shop a:visible:not(#themes a)"),
+        ).toHaveCount(1);
+        expect(
+          await page
+            .locator("#view iframe.printed")
+            .evaluate((e) =>
+              Math.abs(
+                e.getBoundingClientRect().width -
+                  (e.parentElement?.clientWidth ?? 0),
+              ),
+            ),
+        ).toBeLessThan(1);
+        await expect(page.locator("#themes a").first()).toHaveAttribute(
+          "href",
+          "https://www.mirainochirashi.net/shellgarden/theme/74?sid=264528",
+        );
+      } else {
+        await expect(page.locator("#themes")).toBeHidden();
+      }
+      if (store.id === "yokado") {
+        await expect(page.locator("#controls")).toBeVisible();
+        await page.locator("#bigger").click();
+        await expect(page.locator("#fit")).toHaveText("150%");
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(width);
+        broken = true;
+        await page.locator("#refresh").click();
+        await expect(page.locator("#go")).toBeVisible();
+        expect(refresh).toBe(2);
+      }
+      if (store.id !== "yaoko" && store.id !== "garden") {
+        await expect(page.locator("#go")).toHaveAttribute(
+          "href",
+          sources[store.id],
+        );
+        await expect(page.locator("#go")).toBeVisible();
+        await expect(page.locator("#view img, #view iframe")).toHaveCount(0);
+      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+    }
+    expect(
+      outside.every(
+        (url) =>
+          url.startsWith(yaokoBase) ||
+          url === gardenPrint ||
+          url.startsWith("https://content.hatobase.jp/"),
+      ),
+    ).toBe(true);
+    await page.locator("#inageya").press("Home");
+    for (const [prev, next] of [
+      ["yokado", "garden"],
+      ["garden", "fuji"],
+      ["fuji", "yaoko"],
+      ["yaoko", "inageya"],
+      ["inageya", "yokado"],
+      ["yokado", "garden"],
+    ]) {
+      await page.locator(`#${prev}`).press("ArrowRight");
+      await expect(page.locator(`#${next}`)).toBeFocused();
+    }
+    await expect(page.locator("#garden")).toBeFocused();
+    await expect(page.locator("#view iframe")).toHaveAttribute(
+      "src",
+      gardenPrint,
+    );
+    await page.reload();
+    await expect(page.locator("#garden")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await page.clock.setFixedTime(new Date("2027-01-03T00:00:00+09:00"));
+    await page.locator("#refresh").click();
+    await expect(page.locator("#themes a")).toHaveCount(0);
+    await expect(page.locator("#view iframe")).toHaveAttribute(
+      "src",
+      gardenPrint,
+    );
+    expect(outside).not.toContain(sources.garden);
+  });
+}
+test("ザ・ガーデンは印刷版の読み込みが遅い時だけ直接リンクを追加する", async ({
+  page,
+}) => {
+  await page.clock.install();
+  let finish = () => {};
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await page.route(gardenPrint, async (route) => {
+    await pending;
+    await route.fulfill({ contentType: "text/html", body: "<p>Sample</p>" });
+  });
+  await page.goto("/#garden", { waitUntil: "domcontentloaded" });
+  const fallback = page.getByRole("link", { name: "印刷版を直接開く" });
+  try {
+    await expect(page.locator("#view iframe")).toHaveAttribute(
+      "src",
+      gardenPrint,
+    );
+    await expect(fallback).toHaveCount(0);
+    await page.clock.fastForward(11000);
+    await expect(fallback).toHaveAttribute("href", gardenPrint);
+    await expect(page.locator("#official")).toHaveAttribute(
+      "href",
+      sources.garden,
+    );
+  } finally {
+    finish();
+  }
+  await expect(fallback).toHaveCount(0);
+});
+test("富士は毎回掲載号を照合し、更新ボタンの時だけ再取得を指定する", async ({
+  page,
+}) => {
+  await page.setContent("<h1>Sample</h1>");
+  const sample = await page.pdf();
+  const version = "a".repeat(64);
+  const now = Date.parse("2026-12-21T10:00:00+09:00");
+  await page.clock.setFixedTime(now);
+  let requests = 0;
+  await page.route("**/listing/inageya", (r) => r.fulfill({ status: 503 }));
+  await page.route("**/listing/fuji", (r) => {
+    requests++;
+    expect(r.request().headers()["x-flyer-version"]).toBe(
+      requests === 2 || requests === 3 ? version : undefined,
+    );
+    expect(r.request().headers()["x-flyer-refresh"]).toBe(
+      requests === 3 ? "1" : undefined,
+    );
+    return r.fulfill({
+      status: requests === 2 ? 204 : requests === 3 ? 503 : 200,
+      contentType: "application/pdf",
+      body: requests === 3 || requests === 2 ? "" : sample,
+      headers: {
+        "X-Flyer-Source": "https://urawa-corso.com/shop/pdfimage.jsp?id=1",
+        "X-Flyer-Period": "12/21",
+        "X-Flyer-Version": version,
+        "X-Flyer-Size": String(sample.length),
+        "X-Flyer-Reuse-Until": String(now + 60000),
+      },
+    });
+  });
+  const back = async () => {
+    await page.locator("#inageya").click();
+    await page.locator("#fuji").click();
+    await expect(page.locator("#view canvas")).toBeVisible();
+  };
+  await page.goto("/#fuji");
+  await expect(page.locator("#view canvas")).toBeVisible();
+  expect(requests).toBe(1);
+  await back();
+  expect(requests).toBe(2);
+  await page.locator("#refresh").click();
+  await expect(page.locator("#go")).toBeVisible();
+  expect(requests).toBe(3);
+  await back();
+  expect(requests).toBe(4);
+  await page.clock.setFixedTime(now + 61000);
+  await back();
+  expect(requests).toBe(5);
+});
+test("メタデータの取得先は固定", async ({ request, baseURL }) => {
+  for (const path of [
+    "listing/yokado?url=https://example.invalid",
+    "listing/unknown",
+    "listing/inageya/extra",
+    "listing/fuji",
+    "listing/fuji?url=https://example.invalid",
+  ]) {
+    const response = await request.get(String(baseURL) + path, {
+      headers: { "sec-fetch-site": "same-origin" },
+    });
+    expect(response.status()).toBe(403);
+  }
+});
+
+test("公式PDFを取得できない時は同じ号を直接開ける", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const url = "https://urawa-corso.com/shop/pdfimage.jsp?id=1";
+  for (const route of ["listing/fuji", "listing/fuji?id=1"]) {
+    const r = await request.post(String(baseURL) + route);
+    expect(r.status()).toBe(403);
+  }
+  await page.route("**/listing/fuji", (r) =>
+    r.fulfill({
+      status: 503,
+      headers: {
+        "X-Flyer-Source": url,
+        "X-Flyer-Period": encodeURIComponent("1/1〜1/2"),
+      },
+    }),
+  );
+  await page.goto("/#fuji");
+  await expect(page.locator("#go")).toBeVisible();
+  await expect(page.locator("#go")).toHaveAttribute("href", url);
+  await expect(page.locator("#view canvas")).toHaveCount(0);
+});
