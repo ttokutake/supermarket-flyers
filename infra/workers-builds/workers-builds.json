@@ -1,6 +1,5 @@
 {
   "repository": "ttokutake/supermarket-flyers",
-  "enabled": false,
   "expected": {
     "branch_includes": ["main"],
     "branch_excludes": [],

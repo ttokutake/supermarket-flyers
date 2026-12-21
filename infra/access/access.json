@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "worker": "supermarket-flyers",
+  "path": "/",
+  "admission": "owner-google-only",
+  "precedence": 1,
+  "auto_redirect": true,
+  "app_hours": 168,
+  "policy_hours": 730
+}
