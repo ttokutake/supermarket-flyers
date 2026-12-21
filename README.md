@@ -22,7 +22,7 @@ pnpm run test:e2e
 pnpm run preview
 ```
 
-`check` は Biome、型検査、Vitest、Knip とオフラインの設定検査を実行します。E2E は公式配信を模擬し、4188 番のプレビューを起動または再利用します。Playwright 用の Chromium を使うか、Windows で Edge を使う場合はテスト前に PowerShell で `$env:FLYERS_BROWSER_CHANNEL = "msedge"` を設定します。プレビューが起動済みの場合、サーバー側の変更を反映するには再起動してください。
+`check` は Biome、型検査、Vitest、Knip を実行します。E2E は公式配信を模擬し、4188 番のプレビューを起動または再利用します。Playwright 用の Chromium を使うか、Windows で Edge を使う場合はテスト前に PowerShell で `$env:FLYERS_BROWSER_CHANNEL = "msedge"` を設定します。プレビューが起動済みの場合、サーバー側の変更を反映するには再起動してください。
 
 ## チラシの表示
 
