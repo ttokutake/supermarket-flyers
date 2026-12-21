@@ -8,7 +8,7 @@
     "path_excludes": [],
     "root_directory": "/",
     "build_caching_enabled": false,
-    "build_command": "pnpm run build:worker",
-    "deploy_command": "exit 1"
+    "build_command": "pnpm run build",
+    "deploy_command": "npx wrangler deploy"
   }
 }

@@ -11,8 +11,7 @@
     "dev": "vite --port 5188 --strictPort",
     "check": "biome ci . && tsc --noEmit && vitest run src && knip --files && node infra/plan.mjs",
     "infra:plan": "node infra/plan.mjs",
-    "build": "vite build --base ./",
-    "build:worker": "vite build --base ./ --outDir .worker/site && node infra/package-worker.mjs",
+    "build": "vite build --base ./ && node infra/package-worker.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4188 --strictPort",
     "test:e2e": "playwright test"
   },
