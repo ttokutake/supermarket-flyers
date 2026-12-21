@@ -19,8 +19,8 @@ assert.deepEqual(settings, {
 assert.equal(builds.enabled, false);
 assert.equal(builds.repository, "ttokutake/supermarket-flyers");
 assert.deepEqual(builds.expected.branch_includes, ["main"]);
-assert.equal(builds.expected.build_command, "pnpm run build:worker");
-assert.equal(builds.expected.deploy_command, "exit 1");
+assert.equal(builds.expected.build_command, "pnpm run build");
+assert.equal(builds.expected.deploy_command, "npx wrangler deploy");
 const app = accessPlan(
   {
     ACCESS_OWNER_EMAIL: "owner@example.invalid",

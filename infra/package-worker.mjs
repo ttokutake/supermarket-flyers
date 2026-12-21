@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname } from "node:path";
 
 // Cloudflare's Static Assets router does not propagate ctx.access. Embed only
 // the known text assets so every request reaches the same authorization gate.
-const root = ".worker/site";
+const root = "dist";
 const types = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css",
@@ -40,6 +40,7 @@ for (const path of [
     readFileSync(root + path, "utf8"),
   ];
 }
+mkdirSync(".worker", { recursive: true });
 writeFileSync(
   ".worker/index.mjs",
   `import {serve} from "../src/worker.ts";
