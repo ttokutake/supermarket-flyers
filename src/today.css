@@ -74,7 +74,11 @@
   border-radius: 12px;
   padding: 0 12px;
 }
-.source a:hover,
+.source a:not([href]) {
+  min-height: 28px;
+  padding: 0 12px;
+}
+.source a[href]:hover,
 #refresh:hover {
   background: #dceee1;
 }
