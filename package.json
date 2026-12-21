@@ -9,11 +9,15 @@
   },
   "scripts": {
     "dev": "vite --port 5188 --strictPort",
-    "check": "biome ci . && tsc --noEmit && vitest run src && knip --files",
-    "infra:plan": "node infra/plan.mjs",
-    "build": "vite build --base ./ && node infra/package-worker.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4188 --strictPort",
-    "test:e2e": "playwright test"
+    "build": "vite build --base ./ && node infra/package-worker.mjs",
+    "lint": "biome ci .",
+    "typecheck": "tsc --noEmit",
+    "check:files": "knip --files",
+    "check": "pnpm lint && pnpm check:files && pnpm typecheck",
+    "test": "vitest run src",
+    "test:e2e": "playwright test",
+    "infra:plan": "node infra/plan.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

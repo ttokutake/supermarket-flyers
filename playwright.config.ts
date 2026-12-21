@@ -1,16 +1,30 @@
-import { defineConfig } from "@playwright/test";
+import { defineConfig, devices } from "@playwright/test";
+
+const port = process.env.FLYERS_TEST_PORT ?? "4296";
+const url = `http://127.0.0.1:${port}/`;
 
 export default defineConfig({
-  testDir: "e2e",
-  reporter: "list",
+  testDir: "./e2e",
+  retries: process.env.CI ? 1 : 0,
+  failOnFlakyTests: Boolean(process.env.CI),
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
-    baseURL: "http://127.0.0.1:4188/",
-    channel: process.env.FLYERS_BROWSER_CHANNEL,
+    baseURL: url,
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
   },
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        channel: process.env.FLYERS_BROWSER_CHANNEL,
+      },
+    },
+  ],
   webServer: {
-    command: "node --run preview",
-    url: "http://127.0.0.1:4188/",
-    reuseExistingServer: true,
-    timeout: 15000,
+    command: `node node_modules/vite/bin/vite.js preview --bypass-lock --host 127.0.0.1 --port ${port} --strictPort`,
+    url,
+    reuseExistingServer: false,
   },
 });

@@ -1,43 +1,28 @@
 # スーパーのチラシ
 
-浦和の5店のチラシを切り替えて、スマホで見比べるアプリです。ローカル版は各店の公式情報を表示します。Cloudflare 版は本人限定の Google ログイン後に架空の5店を表示するデモが既定です。許可メールは Cloudflare Access の Allow ポリシーだけで管理します。
+浦和駅周辺のスーパー5店のチラシをスマホで切り替えて見比べます。ローカルでは公式の紙面を、本番では本人の Google ログイン後に架空の5店を同じ画面で表示します。
 
 ## ローカル起動
 
-Node.js 24 と pnpm 11.25.0 を使います。
+[.node-version](.node-version) の Node.js と [package.json](package.json) 指定の pnpm を使います。Cloudflare の認証情報は不要です。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-[開発サーバー](http://127.0.0.1:5188/)と[ビルド後のプレビュー](http://127.0.0.1:4188/)はこの端末からだけ利用できます。ログインはありません。店舗ごとの掲載期間の確認には Vite のサーバー処理が必要です。
+[開発サーバー](http://127.0.0.1:5188/) を開きます。ビルド後は `pnpm preview` で [プレビュー](http://127.0.0.1:4188/) を確認できます。
+
+- [仕様](docs/spec.md) に店舗ごとの表示、紙面の操作、取得できない場合の動作をまとめています。
+- [設計と運用](docs/design.md) にデータの取得、再利用、CI、Cloudflare の構成をまとめています。
 
 ## 変更の確認
 
 ```sh
-pnpm run check
-pnpm run build
-pnpm run test:e2e
-pnpm run preview
+pnpm check
+pnpm test
+pnpm build
+pnpm test:e2e
 ```
 
-`check` は Biome、型検査、Vitest、Knip を実行します。E2E は公式配信を模擬し、4188 番のプレビューを起動または再利用します。Playwright 用の Chromium を使うか、Windows で Edge を使う場合はテスト前に PowerShell で `$env:FLYERS_BROWSER_CHANNEL = "msedge"` を設定します。プレビューが起動済みの場合、サーバー側の変更を反映するには再起動してください。
-
-## チラシの表示
-
-初期表示はヤオコーです。URL の店舗指定を再読み込み後も維持します。紙面を表示できないときは「公式で開く」から確認できます。
-
-| 店舗                        | 表示内容                                                       |
-| --------------------------- | -------------------------------------------------------------- |
-| ヨーカドー 浦和店           | 公式の /new から日本時間で期間内の号を選び、表裏を拡大表示     |
-| ザ・ガーデン自由が丘 浦和店 | 「未来のチラシ」の公式印刷版。商品一覧は「公式で開く」から閲覧 |
-| 富士ガーデン 浦和コルソ店   | 店舗ニュースの掲載中の号を照合し、公式PDFを PDF.js で表示      |
-| ヤオコー 浦和パルコ店       | 公開期間と対象日がともに今日を含む公式画像を表裏で表示         |
-| いなげや 浦和ときわ店       | 店舗ページで案内された期間内のスマホ版を縦読み表示             |
-
-富士ガーデンだけは、同一オリジンの空の `POST /listing/fuji` で確認済みのPDFを返します。上限は12 MiB、20秒です。毎回公式記事を照合し、新しい号、前回取得から1時間後の最初の閲覧、「更新」のいずれかでPDFを再取得します。再利用可能な同じ号・同じ内容をタブが保持していれば本文なしの204を返します。保持はメモリ内で1件、最長7日か掲載終了までです。取得失敗時や配信元のキャッシュ指定がある場合は再利用しません。
-
-## Cloudflare Workers Builds
-
-`pnpm run build` は Vite の `dist/` と Wrangler の入口 `.worker/index.mjs` をまとめて生成します。公開経路を増やさずに確認する手順は [Workers Builds と Access](docs/access.md) にまとめています。
+E2E はビルドした Worker とポート 4296 の専用プレビューを使います。初回は `pnpm exec playwright install chromium` を実行します。Windows でインストール済みの Edge を使う場合は、代わりに PowerShell で `$env:FLYERS_BROWSER_CHANNEL = "msedge"` を設定します。
