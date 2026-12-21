@@ -14,7 +14,7 @@
 
 「更新」で再読み込みできます。公式ビューア内のエラーはアプリから判別できないため「公式で開く」を常に表示します。公式側の変更、未掲載、通信障害によって表示できない場合があります。
 
-夫婦の手元で使う試作です。外部アプリでの表示許諾は未確認です。問い合わせや共有は行いません。Cloud 版は [Access 必須のデモが初期状態](docs/access.md) です。実際の認証、接続、デプロイは未実施です。
+夫婦の手元で使う試作です。外部アプリでの表示許諾は未確認です。問い合わせや共有は行いません。Cloud 版は [Access 必須のデモが初期状態](docs/access.md) です。
 
 Vite の開発・プレビューサーバーは 127.0.0.1 に限り、選択時にヤオコーの公開JSONまたはヨーカドー・いなげや・富士ガーデンの公開HTMLから期間と表示先を確認します。静的ファイルだけではこの4店の確認処理は動きません。
 
@@ -26,17 +26,16 @@ Vite の開発・プレビューサーバーは 127.0.0.1 に限り、選択時�
 
 ## Linux / Cloud 開発環境への引き継ぎ
 
-非公開リポジトリの main を空の作業ディレクトリに展開し、Node.js 24.24.0 と pnpm 11.25.0 を使います。依存の復元はインストールが許可された環境で行います。Windows の node_modules、生成物、個人の設定、実紙面は移しません。Cloud 開発環境のポート公開と自動転送は無効にします。
+ソースを空の作業ディレクトリに展開し、Node.js 24.24.0 と pnpm 11.25.0 を使います。依存の復元はインストールが許可された環境で行います。Windows の node_modules、生成物、個人の設定、実紙面は移しません。Cloud 開発環境のポート公開と自動転送は無効にします。
 
-富士ガーデンは既存の PDF.js 5.6.205 で描画します。これはホスト提供で、pnpm のロック対象外です。Node の実行環境から解決できない場合、同版の pdfjs-dist のルートを指定してください。Worker ビルド時に build/pdf.min.mjs、build/pdf.worker.min.mjs、LICENSE の SHA-256 を照合します。未準備の環境でも check と infra:plan は実行できます。
+富士ガーデンは依存に固定した pdfjs-dist 5.6.205 で描画します。Worker ビルド時に build/pdf.min.mjs、build/pdf.worker.min.mjs、LICENSE の SHA-256 を照合します。
 
 ```sh
 pnpm install --frozen-lockfile
 node --run check
 node --run infra:plan
-export FLYERS_PDFJS_DIR=/path/to/pdfjs-dist
-node --run build:worker
-node --run build
+pnpm run build:worker
+pnpm run build
 node --run test:e2e
 node --run preview
 ```

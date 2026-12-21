@@ -1,6 +1,12 @@
 # Cloudflare 初回接続の手順
 
-現時点ではデプロイ、公開経路、Access 設定、CI はありません。Windows のローカル版には適用しません。
+Cloudflare の設定を変更する前に、実際の接続・経路・Access の状態を確認します。Windows のローカル版には適用しません。
+
+## Workers Builds のコマンド
+
+- Build command は `pnpm run build:worker` です。Wrangler の入口 `.worker/index.mjs` を生成します。`pnpm run build` はローカル用の dist だけを生成します。
+- デプロイを伴わない確認は `npx wrangler deploy --dry-run --outdir .worker/dry-run` で行います。Access を確認し、デプロイを承認した後の Deploy command は `npx wrangler deploy` です。
+- [Workers Builds の設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)で、非本番ブランチのプレビュートリガーも無効であることを確認します。
 
 ## まず接続だけ行うとき
 
@@ -13,7 +19,7 @@
 - `infra/access/access.ts` の accessPlan に専用 Worker ID と既存 Google IdP ID、外部入力の ACCESS_OWNER_EMAIL と ACCESS_PARTNER_EMAIL を渡します。異なる2件だけを完全一致で許可します。実値、生成した実ペイロード、資格情報はファイルやログに残しません。Google は既存アプリに合わせた候補です。2人とも利用できることを先に確認します。
 - [Worker 全体を保護する Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) の self_hosted アプリ1件を設定し、読み戻して Worker ID、唯一の IdP、24時間、単一の Allow と対象2人を照合します。Bypass、Everyone、ドメイン許可、競合する例外は認めません。アカウント全体の既存設定には触れません。
 - Worker 側に同じメール2件とアプリの ACCESS_AUD を Secrets として設定します。`ctx.access` と AUD、本人情報のいずれかが欠けた場合は全パスを403にします。利用者が送ったメールや JWT ヘッダーは信頼しません。Static Assets の内部ルーターでは ctx.access が伝わらないため、HTML、JS、CSS、PDF.js も同じ Worker から返します。
-- 経路を閉じたまま `node --run build:worker` で .worker/index.mjs を作成し、承認済みの Wrangler でローカルの dry-run、サイズ、Free の CPU 上限を確認します。[Node 互換](https://developers.cloudflare.com/workers/runtime-apis/nodejs/) を使い、[無料枠の制限](https://developers.cloudflare.com/workers/platform/limits/) 内で動くかを実環境でも測定します。Wrangler、PDF.js の供給元が揃うまでは自動ビルドを有効化しません。
+- 経路を閉じたまま Wrangler の dry-run でバンドルとサイズを確認します。[Node 互換](https://developers.cloudflare.com/workers/runtime-apis/nodejs/) を使い、CPU 時間が[無料枠の制限](https://developers.cloudflare.com/workers/platform/limits/) 内に収まるかは実環境で測定します。
 - 設定の一致を確認してから、別途承認を得て本番の入口1つだけを有効化します。プレビューは常に無効です。未認証・期限切れ・3人目がトップ、アセット、/listing/*、富士PDFを取得できず、2人だけが使えることを確認します。不一致や停止時は先に入口を閉じ、Access は維持します。
 
 ## 表示の切り替え
