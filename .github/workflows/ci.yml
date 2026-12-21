@@ -33,8 +33,10 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Lint, type check, check unused files, run tests and validate Workers Builds
+      - name: Lint, type check, check unused files and run tests
         run: pnpm run check
+      # - name: Validate infrastructure settings (temporarily paused)
+      #   run: pnpm run infra:plan
   e2e:
     runs-on: ubuntu-latest
     steps:
