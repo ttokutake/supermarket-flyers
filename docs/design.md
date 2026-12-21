@@ -25,7 +25,7 @@
 
 - [CI](../.github/workflows/ci.yml) は PR と main で実行します。`checks` が Biome、Knip、型検査、Vitest、設定宣言と模擬 API のテストを、`e2e` がビルドと Chromium の動作を確認します。両方の成功を `verify` が判定します。
 - PR では依存関係の変更を検査し、重大度 high 以上の脆弱性を含む追加を止めます。[CodeQL](../.github/workflows/codeql.yml) は JavaScript・TypeScript と Actions を解析します。
-- [Renovate](../renovate.json) は通常の npm 更新で公開から3日待ちます。Renovate の脆弱性修正は待機の対象外です。自動マージには GitHub App の対象登録とリポジトリでの自動マージ許可が必要です。
+- [Renovate](../renovate.json) と [pnpm](../pnpm-workspace.yaml) は通常の npm 更新で公開から3日待ちます。Renovate の脆弱性修正は待機の対象外です。自動マージには GitHub App の対象登録とリポジトリでの自動マージ許可が必要です。
 
 ## 本番配信
 
