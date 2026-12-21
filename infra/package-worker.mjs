@@ -13,7 +13,7 @@ const types = {
   ".svg": "image/svg+xml",
 };
 const files = {};
-// The current renderer is provided by the host, outside the pnpm lockfile.
+// Verify the renderer copied from the locked pdfjs-dist package.
 const renderer = {
   "pdf.min.mjs":
     "2221020ea508479dcc1221f36f2731656339230097c69ba1f78802832c0ad685",

@@ -8,11 +8,9 @@ export default defineConfig(({ isPreview, mode }) => {
   // Only the official Fuji PDF is rendered. No upload or persistent file store.
   const publicDir = "node_modules/.official-viewer";
   if (!isPreview && mode !== "test") {
-    const src =
-      process.env.FLYERS_PDFJS_DIR ??
-      dirname(
-        createRequire(process.execPath).resolve("pdfjs-dist/package.json"),
-      );
+    const src = dirname(
+      createRequire(import.meta.url).resolve("pdfjs-dist/package.json"),
+    );
     const target = join(publicDir, "fuji-reader");
     mkdirSync(target, { recursive: true });
     for (const file of ["pdf.min.mjs", "pdf.worker.min.mjs"])
