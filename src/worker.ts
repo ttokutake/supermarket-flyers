@@ -1,5 +1,4 @@
 import { fujiIssue, paperVersion, readListing } from "./delivery.ts";
-import { demo } from "./demo.ts";
 import { readPaper } from "./fuji-pdf.ts";
 
 interface Env {
@@ -85,25 +84,25 @@ export async function serve(
   // Access owns the Google sign-in and email policy. Only trust the runtime.
   if (url.protocol !== "https:" || !ctx.access || url.search) return deny();
   const path = url.pathname;
-  if (env.FLYERS_MODE !== "live") {
-    if (
-      !["GET", "HEAD"].includes(req.method) ||
-      !["/", "/index.html"].includes(path)
-    )
+  const demo = env.FLYERS_MODE !== "live";
+  if (demo) {
+    if (path !== "/" && path !== "/index.html" && !path.startsWith("/assets/"))
       return deny();
-    headers.set("Content-Type", "text/html; charset=utf-8");
     headers.set(
       "Content-Security-Policy",
-      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     );
-    return new Response(req.method === "HEAD" ? null : demo, { headers });
   }
   if (!path.startsWith("/listing/")) {
     if (req.method !== "GET" && req.method !== "HEAD") return deny();
     const file = files[path === "/" ? "/index.html" : path];
     if (!file) return new Response(null, { status: 404, headers });
     headers.set("Content-Type", file[0]);
-    return new Response(req.method === "HEAD" ? null : file[1], { headers });
+    const body =
+      demo && (path === "/" || path === "/index.html")
+        ? file[1].replace("<html ", "<html data-demo ")
+        : file[1];
+    return new Response(req.method === "HEAD" ? null : body, { headers });
   }
   const h = req.headers;
   if (h.get("Sec-Fetch-Site") !== "same-origin") return deny();

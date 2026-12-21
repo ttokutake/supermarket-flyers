@@ -9,7 +9,7 @@ const env = {
 const origin = "https://flyers.invalid";
 const authenticated = { access: { aud: "fixture" } };
 const files: Parameters<typeof serve>[3] = {
-  "/index.html": ["text/html", "home"],
+  "/index.html": ["text/html", '<html lang="ja">home</html>'],
   "/assets/index.js": ["text/javascript", "app"],
   "/fuji-reader/pdf.worker.min.mjs": ["text/javascript", "reader"],
 };
@@ -84,7 +84,7 @@ test("Access 認証済みなら追加の登録なしで表示し、同一オリ�
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("既定は認証必須のデモで、実在の配信先や本番アセットへは進めない", async () => {
+test("デモは共通画面だけを配信し、実データの取得とPDFは拒否する", async () => {
   vi.stubGlobal("fetch", vi.fn());
   for (const mode of [undefined, "demo", "LIVE", ""]) {
     const config = mode === undefined ? {} : { FLYERS_MODE: mode };
@@ -93,11 +93,17 @@ test("既定は認証必須のデモで、実在の配信先や本番アセッ�
     const response = await serve(req, config, authenticated, files);
     const html = await response.text();
     expect(response.status).toBe(200);
-    expect(html).toContain("デモ");
-    expect(html.match(/<article>/g)).toHaveLength(5);
-    expect(html).not.toMatch(
-      /https?:|@|<script|<iframe|href=|src=|ヤオコー|浦和/,
+    expect(html).toContain("<html data-demo ");
+    expect(response.headers.get("content-security-policy")).toContain(
+      "default-src 'none'",
     );
+    const asset = await serve(
+      new Request(`${origin}/assets/index.js`),
+      config,
+      authenticated,
+      files,
+    );
+    expect(await asset.text()).toBe("app");
     for (const request of [
       post(),
       ...[
@@ -105,7 +111,6 @@ test("既定は認証必須のデモで、実在の配信先や本番アセッ�
         "/listing/yaoko",
         "/listing/inageya",
         "/listing/yokado",
-        "/assets/index.js",
         "/fuji-reader/pdf.worker.min.mjs",
       ].map(
         (path) =>

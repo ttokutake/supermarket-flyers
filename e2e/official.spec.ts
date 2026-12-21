@@ -310,3 +310,63 @@ test("公式PDFを取得できない時は同じ号を直接開ける", async ({
   await expect(page.locator("#go")).toHaveAttribute("href", url);
   await expect(page.locator("#view canvas")).toHaveCount(0);
 });
+
+for (const width of [320, 390]) {
+  test(`${width}px デモは通常の紙面操作を共有し外部配信に接続しない`, async ({
+    page,
+  }) => {
+    const origin = "https://flyers.invalid";
+    const { default: worker } = await import(
+      new URL("../.worker/index.mjs", import.meta.url).href
+    );
+    const unexpected: string[] = [];
+    await page.setViewportSize({ width, height: 780 });
+    await page.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (
+        url.origin !== origin ||
+        !(url.pathname === "/" || url.pathname.startsWith("/assets/"))
+      ) {
+        unexpected.push(url.href);
+        return route.abort();
+      }
+      const response: Response = await worker.fetch(
+        new Request(url),
+        {},
+        { access: {} },
+      );
+      return route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    });
+    await page.goto(origin);
+    const image = page.locator("#view img");
+    await expect(page.locator("h1 .friends")).toBeVisible();
+    await expect(page.locator("#official")).toHaveText("デモ");
+    await expect(page.getByRole("tab")).toHaveCount(5);
+    for (const [index, store] of stores.entries()) {
+      const tab = page.getByRole("tab").nth(index);
+      await expect(tab).toHaveId(store.id);
+      await tab.click();
+      await expect(image).toHaveAttribute("src", /^data:image\/svg\+xml,/);
+      await expect(page.locator("#controls")).toBeVisible();
+      await expect(page.locator("a[href],iframe,canvas")).toHaveCount(0);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+    }
+    await page.locator("#next").click();
+    await expect(image).toHaveAttribute("alt", /裏面/);
+    await page.locator("#bigger").click();
+    await expect(page.locator("#fit")).toHaveText("150%");
+    await page.locator("#refresh").click();
+    await expect(image).toHaveAttribute("alt", /表面/);
+    await expect(page.locator("#fit")).toHaveText("100%");
+    await page.reload();
+    await expect(page.getByRole("tab", { selected: true })).toHaveId("inageya");
+    await expect(page.locator("#controls")).toBeVisible();
+    expect(unexpected).toEqual([]);
+  });
+}

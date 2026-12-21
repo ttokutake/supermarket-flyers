@@ -1,3 +1,4 @@
+import { samplePages, samples } from "./demo";
 import { fetchFuji, forgetFuji, openFuji } from "./fuji-reader";
 import scene from "./market.svg?raw";
 import {
@@ -18,6 +19,7 @@ function el<T extends HTMLElement = HTMLElement>(selector: string) {
   return node;
 }
 const btn = (id: string) => el<HTMLButtonElement>(`#${id}`);
+const demo = document.documentElement.hasAttribute("data-demo");
 const panel = el("#shop");
 const view = el("#view");
 const origin = el("#origin");
@@ -26,6 +28,10 @@ const fallback = el("#alternative");
 const controls = el("#controls");
 const official = el<HTMLAnchorElement>("#official");
 const go = el<HTMLAnchorElement>("#go");
+if (demo) {
+  official.removeAttribute("href");
+  go.removeAttribute("href");
+}
 const origins = {
   yaoko: "ヤオコー公式チラシ",
   inageya: "いなげや公式・スマホ版",
@@ -47,7 +53,7 @@ const tabs = stores.map((store, index) => {
   tab.id = store.id;
   tab.role = "tab";
   tab.setAttribute("aria-controls", "shop");
-  tab.textContent = store.tab;
+  tab.textContent = demo ? samples[store.id][0] : store.tab;
   tab.onclick = () => choose(index);
   tab.onkeydown = (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -143,7 +149,9 @@ function pictures(
           ? "表面"
           : "裏面"
         : `${n + 1} / ${images.length}`;
-    const alt = `${stores[active].name} ${stores[active].branch} 公式チラシ ${side}`;
+    const alt = demo
+      ? `${samples[stores[active].id][0]} デモチラシ ${side}`
+      : `${stores[active].name} ${stores[active].branch} 公式チラシ ${side}`;
     const img = Array.isArray(images)
       ? new Image()
       : document.createElement("canvas");
@@ -165,6 +173,13 @@ function pictures(
     };
     const failed = () => {
       if (!signal.aborted && img.isConnected) {
+        if (demo) {
+          view.replaceChildren();
+          controls.hidden = true;
+          notice.textContent =
+            "デモ紙面を表示できませんでした。更新をお試しください。";
+          return;
+        }
         if (!Array.isArray(images)) forgetFuji();
         alternative(
           "紙面を表示できませんでした。公式サイトでご確認ください。",
@@ -213,15 +228,21 @@ async function show(index: number, refresh = false) {
   });
   panel.setAttribute("aria-labelledby", id);
   panel.dataset.shop = id;
-  el("h2").textContent = `${name} ${branch}`;
-  origin.textContent = origins[id];
-  official.href = go.href = sources[id];
-  official.firstChild?.replaceWith(document.createTextNode("公式で開く"));
   const themes = el("#themes");
   themes.hidden = true;
   themes.replaceChildren();
   view.replaceChildren();
   controls.hidden = fallback.hidden = true;
+  if (demo) {
+    el("h2").textContent = samples[id][0];
+    origin.textContent = "架空の店舗・商品価格です";
+    official.textContent = "デモ";
+    return pictures(samplePages(id), signal);
+  }
+  el("h2").textContent = `${name} ${branch}`;
+  origin.textContent = origins[id];
+  official.href = go.href = sources[id];
+  official.firstChild?.replaceWith(document.createTextNode("公式で開く"));
   notice.textContent = "公式チラシを読み込んでいます…";
   if (id === "garden") {
     for (const item of gardenThemes(new Date())) {
