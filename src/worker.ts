@@ -1,15 +1,13 @@
-import { type Family, members } from "../infra/access/access.ts";
 import { fujiIssue, paperVersion, readListing } from "./delivery.ts";
 import { demo } from "./demo.ts";
 import { readPaper } from "./fuji-pdf.ts";
 
-interface Env extends Family {
-  ACCESS_AUD?: string;
+interface Env {
   FLYERS_MODE?: string;
   FUJI_PDF?: string;
 }
 interface Context {
-  access?: { aud: string; getIdentity(): Promise<{ email?: string } | null> };
+  access?: object;
 }
 type Assets = Record<string, [mime: string, body: string]>;
 
@@ -84,24 +82,8 @@ export async function serve(
   });
   const deny = () => new Response(null, { status: 403, headers });
   const url = new URL(req.url);
-  try {
-    if (
-      url.protocol !== "https:" ||
-      !env.ACCESS_AUD?.trim() ||
-      !ctx.access ||
-      ctx.access.aud !== env.ACCESS_AUD
-    )
-      return deny();
-    const identity = await ctx.access.getIdentity();
-    if (
-      !identity?.email ||
-      !members(env).includes(identity.email.toLowerCase())
-    )
-      return deny();
-  } catch {
-    return deny();
-  }
-  if (url.search) return deny();
+  // Access owns the Google sign-in and email policy. Only trust the runtime.
+  if (url.protocol !== "https:" || !ctx.access || url.search) return deny();
   const path = url.pathname;
   if (env.FLYERS_MODE !== "live") {
     if (
