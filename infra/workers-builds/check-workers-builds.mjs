@@ -85,7 +85,7 @@ async function readPreviews(request, account, token, tag) {
   return result.previews_enabled;
 }
 
-export function validDeclaration(config, schema = fields) {
+export function validDeclaration(config, schema = previewFields) {
   return (
     config?.repository === "ttokutake/supermarket-flyers" &&
     Object.keys(config).length === 2 &&
@@ -105,23 +105,13 @@ export async function check(
   loadBaseline = pushBaseline,
   config = declaration,
   proposal,
+  { plan = false, verifyId } = {},
 ) {
   if (!validDeclaration(config) || !config.expected)
     return unknown("missing or invalid declaration");
-  const enrolling =
-    proposal !== undefined &&
-    validDeclaration(proposal, previewFields) &&
-    proposal.expected?.previews_enabled === false;
   if (
     proposal !== undefined &&
-    (apply ||
-      !proposal?.expected ||
-      (enrolling
-        ? !isDeepStrictEqual(proposal.expected, {
-            ...config.expected,
-            previews_enabled: false,
-          })
-        : !validDeclaration(proposal)))
+    (apply || plan || !validDeclaration(proposal) || !proposal.expected)
   )
     return unknown("invalid proposal");
   const {
@@ -147,8 +137,21 @@ export async function check(
   )
     return unknown("untrusted apply context");
   try {
-    const baseline = apply ? loadBaseline(env) : null;
-    if (apply && (!validDeclaration(baseline) || !baseline.expected))
+    const baseline = apply || plan ? loadBaseline(env) : null;
+    const enrolling =
+      plan &&
+      !apply &&
+      validDeclaration(baseline, fields) &&
+      baseline.expected &&
+      isDeepStrictEqual(config.expected, {
+        ...baseline.expected,
+        previews_enabled: false,
+      });
+    if (
+      (apply || plan) &&
+      !enrolling &&
+      (!validDeclaration(baseline) || !baseline.expected)
+    )
       return unknown("invalid baseline");
     const response = await request(
       `https://api.cloudflare.com/client/v4/accounts/${account}/builds/workers/${tag}/triggers`,
@@ -159,9 +162,16 @@ export async function check(
       },
     );
     if (response.status !== 200) return httpError(response.status);
-    const { success, result, result_info } = await response.json();
+    const {
+      success,
+      errors: readErrors,
+      result,
+      result_info,
+    } = await response.json();
     if (
       success !== true ||
+      (readErrors !== undefined &&
+        (!Array.isArray(readErrors) || readErrors.length)) ||
       !Array.isArray(result) ||
       !complete(result_info, result.length)
     )
@@ -172,68 +182,101 @@ export async function check(
         row.deleted_on == null &&
         row.external_script_id === tag &&
         row.trigger_name === tag &&
+        repo?.deleted_on == null &&
         repo?.provider_type === "github" &&
         `${repo.provider_account_name}/${repo.repo_name}` === config.repository
       );
     });
     if (matches.length !== 1) return unknown("target mismatch");
+    const id = matches[0].trigger_uuid;
+    if (verifyId && id !== verifyId) return unknown("trigger changed");
+    const actual = {};
     const drift = [];
-    for (const [field, type] of Object.entries(fields)) {
+    for (const [field, type] of Object.entries(previewFields)) {
       const expected = config.expected[field];
-      const actual = matches[0][field];
-      if (!valid(expected, type) || !valid(actual, type))
+      const value =
+        field === "previews_enabled"
+          ? await readPreviews(request, account, token, tag)
+          : matches[0][field];
+      if (field === "previews_enabled" && typeof value !== "boolean")
+        return value;
+      actual[field] = value;
+      if (!valid(expected, type) || !valid(value, type))
         return unknown("invalid response or configuration");
       if (
-        !isDeepStrictEqual(expected, actual) &&
-        (proposal === undefined ||
-          !isDeepStrictEqual(proposal.expected[field], actual))
+        !isDeepStrictEqual(expected, value) &&
+        (field === "previews_enabled" ||
+          proposal === undefined ||
+          !isDeepStrictEqual(proposal.expected[field], value))
       ) {
-        if (apply && !isDeepStrictEqual(baseline.expected[field], actual))
+        if (
+          (apply || plan) &&
+          !isDeepStrictEqual(baseline.expected[field], value)
+        )
           return unknown("unexpected drift");
         drift.push(field);
       }
     }
-    if (enrolling) {
-      if (drift.length)
-        return unknown("initial registration must match live settings");
-      const enabled = await readPreviews(request, account, token, tag);
-      if (typeof enabled !== "boolean") return enabled;
-      if (enabled) return unknown("preview builds are still enabled");
-      return {
-        code: 0,
-        message: "live/main: match; live/PR: match; previews_enabled=false",
-      };
-    }
+    if (enrolling && drift.length)
+      return unknown("initial registration must match live settings");
     if (apply && drift.length) {
-      const id = matches[0].trigger_uuid;
       if (
         typeof id !== "string" ||
         !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
       )
         return unknown("invalid response or configuration");
-      const patch = Object.fromEntries(
-        drift.map((field) => [field, config.expected[field]]),
+      const triggerPatch = Object.fromEntries(
+        drift
+          .filter((key) => Object.hasOwn(fields, key))
+          .map((key) => [key, config.expected[key]]),
       );
-      const updated = await request(
-        `https://api.cloudflare.com/client/v4/accounts/${account}/builds/triggers/${id}`,
-        {
-          method: "PATCH",
-          redirect: "error",
-          signal: AbortSignal.timeout(20000),
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
+      const patches = [];
+      if (Object.keys(triggerPatch).length)
+        patches.push([`builds/triggers/${id}`, triggerPatch]);
+      if (drift.includes("previews_enabled"))
+        patches.push([
+          `builds/workers/${tag}`,
+          {
+            previews_enabled: config.expected.previews_enabled,
           },
-          body: JSON.stringify(patch),
-        },
-      );
-      if (updated.status !== 200) return httpError(updated.status);
-      if ((await updated.json()).success !== true)
-        return unknown("invalid response or configuration");
-      const verified = await check(env, request, false, loadBaseline, config);
-      if (verified.code === 0)
-        verified.message = `applied: ${drift.join(", ")}; ${verified.message}`;
-      return verified;
+        ]);
+
+      // Verify both resources after each write. Stop on any partial or ambiguous result.
+      const expected = { ...actual };
+      for (const [path, patch] of patches) {
+        const updated = await request(
+          `https://api.cloudflare.com/client/v4/accounts/${account}/${path}`,
+          {
+            method: "PATCH",
+            redirect: "error",
+            signal: AbortSignal.timeout(20000),
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(patch),
+          },
+        );
+        if (updated.status !== 200) return httpError(updated.status);
+        const { success, errors } = await updated.json();
+        if (
+          success !== true ||
+          (errors !== undefined && (!Array.isArray(errors) || errors.length))
+        )
+          return unknown("invalid response or configuration");
+        Object.assign(expected, patch);
+        const verified = await check(
+          env,
+          request,
+          false,
+          undefined,
+          { repository: config.repository, expected },
+          undefined,
+          { verifyId: id },
+        );
+        if (verified.code !== 0) return verified;
+      }
+      return { code: 0, message: `applied and verified: ${drift.join(", ")}` };
     }
     return drift.length
       ? { code: 1, message: `drift: ${drift.join(", ")}` }
@@ -241,8 +284,8 @@ export async function check(
           code: 0,
           message:
             proposal === undefined
-              ? "match: 8 fields"
-              : "no undeclared drift: 8 fields",
+              ? `match: 9 fields; previews_enabled=${actual.previews_enabled}`
+              : `no undeclared drift: 9 fields; previews_enabled=${actual.previews_enabled}`,
         };
   } catch (error) {
     if (error?.name === "TimeoutError") return unknown("timeout");
@@ -255,15 +298,15 @@ async function cli(args) {
   if (args.length === 0 || (args.length === 1 && args[0] === "--apply"))
     return check(process.env, fetch, args[0] === "--apply");
   if (args.length === 1 && args[0] === "--plan") {
-    try {
-      const baseline = pushBaseline(process.env);
-      if (!validDeclaration(baseline)) throw new Error();
-      const result = await check(process.env);
-      if (result.code === 1 && !baseline.expected) throw new Error();
-      return result;
-    } catch {
-      return { code: 2, message: "indeterminate: invalid baseline" };
-    }
+    return check(
+      process.env,
+      fetch,
+      false,
+      pushBaseline,
+      declaration,
+      undefined,
+      { plan: true },
+    );
   }
   if (args.length === 2 && args[0] === "--proposal") {
     try {

@@ -12,7 +12,7 @@ pnpm --package=wrangler@4.176.0 dlx wrangler deploy --dry-run --outdir .worker/d
 node --test infra/workers-builds/check-workers-builds.test.mjs infra/access/audit.test.mjs
 ```
 
-- [Workers Builds の宣言](../infra/workers-builds/workers-builds.json) は main のビルドを `pnpm run build`、デプロイを `npx wrangler deploy` に指定します。プレビュー、変数、デプロイトークンは対象外です。
+- [Workers Builds の宣言](../infra/workers-builds/workers-builds.json) は main のビルドを `pnpm run build`、デプロイを `npx wrangler deploy` に指定します。非本番ブランチのビルドは `previews_enabled: false` で停止します。公開プレビュー URL とは別の設定です。ビルド変数とデプロイトークンは対象外です。
 - `infra/package-worker.mjs` は Vite の出力と PDF.js を `.worker/index.mjs` にまとめます。[Cloudflare の静的アセットルーター](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) は `ctx.access` を引き継がないため、HTML・画像・スクリプトも Worker 内で認証します。
 - [Wrangler](../wrangler.jsonc) は既存の workers.dev ホストを維持し、プレビューと追加ルートは無効です。全経路で `ctx.access` がなければ403を返します。`FLYERS_MODE` は未設定か `demo`、`FUJI_PDF` は無効のままです。
 
@@ -34,6 +34,6 @@ node --test infra/workers-builds/check-workers-builds.test.mjs infra/access/audi
 | Environment `cloudflare-read`       | Secrets   | `CLOUDFLARE_READ_TOKEN`                               |
 | Environment `cloudflare-production` | Secrets   | `CLOUDFLARE_WRITE_TOKEN`                              |
 
-両 Environment ともに main だけを許可します。読み取りには対象アカウントの Worker メタデータ、Builds、Access アプリとポリシーの照合権限が必要です。書き込み用には対象設定の変更と読み戻しに必要な権限を付けます。
+両 Environment ともに main だけを許可します。読み取りには対象アカウントの Worker メタデータ、Workers CI Read、Access アプリとポリシーの照合権限が必要です。書き込み用には対象設定の変更と読み戻しに必要な権限を付けます。
 
 Google のセレクタは既存の連携を識別します。アカウント ID と Google IdP の UUID から [googleSelector](../infra/access/reconcile.mjs) で算出し、チラシ用の値を登録します。本人メールは照合専用です。Worker にメールや AUD を再登録する必要はありません。
