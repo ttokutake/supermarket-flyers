@@ -26,14 +26,14 @@ node --test infra/workers-builds/check-workers-builds.test.mjs infra/access/audi
 
 ## GitHub の登録先
 
-| 場所                                | 種別      | 名前                                                  |
-| ----------------------------------- | --------- | ----------------------------------------------------- |
-| Repository                          | Variables | `CLOUDFLARE_ACCOUNT_ID`、`ACCESS_GOOGLE_IDP_SELECTOR` |
-| Repository                          | Secrets   | `ACCESS_OWNER_EMAIL`                                  |
-| Environment `cloudflare-read`       | Variables | `CLOUDFLARE_WORKER_TAG`                               |
-| Environment `cloudflare-read`       | Secrets   | `CLOUDFLARE_READ_TOKEN`                               |
-| Environment `cloudflare-production` | Secrets   | `CLOUDFLARE_WRITE_TOKEN`                              |
+| 場所                                | 種別      | 名前                     |
+| ----------------------------------- | --------- | ------------------------ |
+| Repository                          | Variables | `CLOUDFLARE_ACCOUNT_ID`  |
+| Repository                          | Secrets   | `ACCESS_OWNER_EMAIL`     |
+| Environment `cloudflare-read`       | Variables | `CLOUDFLARE_WORKER_TAG`  |
+| Environment `cloudflare-read`       | Secrets   | `CLOUDFLARE_READ_TOKEN`  |
+| Environment `cloudflare-production` | Secrets   | `CLOUDFLARE_WRITE_TOKEN` |
 
 両 Environment ともに main だけを許可します。読み取りには対象アカウントの Worker メタデータ、Builds、Access アプリとポリシーの照合権限が必要です。書き込み用には対象設定の変更と読み戻しに必要な権限を付けます。
 
-Google のセレクタは既存の連携を識別します。アカウント ID と Google IdP の UUID から [googleSelector](../infra/access/reconcile.mjs) で算出し、チラシ用の値を登録します。本人メールは照合専用です。Worker にメールや AUD を再登録する必要はありません。
+[Access の宣言](../infra/access/access.json) の `google_idp_selector` は、バスケニュースと共用する既存の Google 連携を識別します。照合時は同じアカウントと Google IdP から同じ値を計算します。GitHub へのセレクタ登録や新しい OAuth クライアントは不要です。本人メールは照合専用です。Worker にメールや AUD を再登録する必要はありません。

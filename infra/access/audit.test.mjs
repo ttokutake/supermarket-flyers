@@ -10,20 +10,37 @@ import {
   stageAccess,
   threeWay,
 } from "./reconcile.mjs";
-import { parseDeclaration } from "./run-declaration.mjs";
+import { parseDeclaration, previousDeclaration } from "./run-declaration.mjs";
 import { lookup, verified } from "./worker.mjs";
 
 const id = (n) => `00000000-0000-4000-8000-00000000000${n}`;
 
 test("CI validates the checked-in Access declaration with the workflow parser", () => {
   const raw = readFileSync(new URL("./access.json", import.meta.url), "utf8");
-  assert.doesNotThrow(() => parseDeclaration(raw));
+  const head = parseDeclaration(raw);
   const declared = JSON.parse(raw);
+  assert.equal(head.selector, declared.google_idp_selector);
+  assert.equal(
+    Object.hasOwn(JSON.parse(head.raw), "google_idp_selector"),
+    false,
+  );
+  assert.deepEqual(previousDeclaration(head.raw, head), head);
+  assert.deepEqual(previousDeclaration(raw, head), head);
+  assert.throws(() =>
+    previousDeclaration(
+      head.raw.replace(
+        /"app_hours": \d+/,
+        declared.app_hours === 24 ? '"app_hours": 48' : '"app_hours": 24',
+      ),
+      head,
+    ),
+  );
   const duplicateVersion = `{\n  "version": 1,${raw.slice(1)}`;
   assert.deepEqual(JSON.parse(duplicateVersion), declared);
   const edited = (patch) =>
     `${JSON.stringify({ ...declared, ...patch }, null, 2)}\n`;
   for (const text of [
+    head.raw,
     JSON.stringify(declared),
     duplicateVersion,
     edited({ google_idp_selector: "invalid" }),
@@ -33,6 +50,14 @@ test("CI validates the checked-in Access declaration with the workflow parser", 
   ])
     assert.throws(() => parseDeclaration(text));
 });
+
+test("Google selector matches the basketball-news fixture for the same account and IdP", () => {
+  assert.equal(
+    googleSelector("a".repeat(32), id(3)),
+    "64152f691957b11a1909ab6b382eb5264441023ed0c85255e8bec23281d24a39",
+  );
+});
+
 const runContext = {
   GITHUB_RUN_ID: "123",
   GITHUB_RUN_ATTEMPT: "1",
