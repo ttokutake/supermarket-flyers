@@ -65,6 +65,10 @@ test("Access 認証済みなら追加の登録なしで表示し、同一オリ�
     post({ "Sec-Fetch-Site": "cross-site" }),
     post({ Referer: "" }),
     post({ "X-Flyer-View": "" }),
+    post({ "Transfer-Encoding": "chunked" }),
+    post({ "Content-Length": "1" }),
+    new Request(post(), { body: "x" }),
+    new Request(post({ "Content-Length": "0" }), { body: "x" }),
     new Request(`${origin}/listing/fuji?url=x`, {
       method: "POST",
       headers: post().headers,
@@ -147,7 +151,10 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
       authenticated,
       files,
     );
-  const first = await visit();
+  // workerd can expose a stream even for a zero-byte POST.
+  const empty = new Request(post({ "Content-Length": "0" }), { body: "" });
+  expect(empty.body).not.toBeNull();
+  const first = await serve(empty, {}, authenticated, files);
   expect(first.status).toBe(200);
   expect(first.headers.get("Content-Type")).toBe("application/pdf");
   expect(first.headers.get("Cache-Control")).toBe("private, no-store");
