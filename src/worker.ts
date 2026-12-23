@@ -1,9 +1,6 @@
 import { fujiIssue, paperVersion, readListing } from "./delivery.ts";
 import { readPaper } from "./fuji-pdf.ts";
 
-interface Env {
-  FUJI_PDF?: string;
-}
 interface Context {
   access?: object;
 }
@@ -11,17 +8,10 @@ type Assets = Record<string, [mime: string, body: string]>;
 
 // An untrusted hint can only suppress a body to its own caller. Never use it
 // for authorization, to select a URL, or as content for another request.
-async function fuji(
-  req: Request,
-  env: Env,
-  headers: Headers,
-  signal: AbortSignal,
-) {
+async function fuji(req: Request, headers: Headers, signal: AbortSignal) {
   const issue = await fujiIssue(signal);
   headers.set("X-Flyer-Source", issue.pdf);
   headers.set("X-Flyer-Period", issue.period);
-  if (env.FUJI_PDF !== "enabled")
-    return new Response(null, { status: 503, headers });
   const version = req.headers.get("X-Flyer-Version");
   const hint = req.headers.get("X-Flyer-Hint") ?? "";
   const match = /^([a-f0-9]{64}):(\d{1,8}):(\d{13}):(\d{13})$/.exec(hint);
@@ -68,7 +58,7 @@ async function fuji(
 
 export async function serve(
   req: Request,
-  env: Env,
+  _env: unknown,
   ctx: Context,
   files: Assets,
 ) {
@@ -105,7 +95,7 @@ export async function serve(
         )
       )
         return deny();
-      return await fuji(req, env, headers, AbortSignal.timeout(20000));
+      return await fuji(req, headers, AbortSignal.timeout(20000));
     }
     if (
       req.method !== "GET" ||

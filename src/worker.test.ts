@@ -2,9 +2,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import { sources } from "./official";
 import { serve } from "./worker";
 
-const env = {
-  FUJI_PDF: "enabled",
-};
 const origin = "https://flyers.invalid";
 const authenticated = { access: { aud: "fixture" } };
 const files: Parameters<typeof serve>[3] = {
@@ -47,11 +44,9 @@ test("未認証のリクエストはヘッダーにかかわらず全経路で�
       "owner@example.invalid",
     );
     req.headers.set("Cf-Access-Jwt-Assertion", "unverified");
-    for (const config of [{}, env]) {
-      const r = await serve(req, config, {}, files);
-      expect(r.status).toBe(403);
-      expect(r.body).toBeNull();
-    }
+    const r = await serve(req, {}, {}, files);
+    expect(r.status).toBe(403);
+    expect(r.body).toBeNull();
   }
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -75,7 +70,7 @@ test("Access 認証済みなら追加の登録なしで表示し、同一オリ�
       headers: post().headers,
     }),
   ])
-    expect((await serve(req, env, authenticated, files)).status).toBe(403);
+    expect((await serve(req, {}, authenticated, files)).status).toBe(403);
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -102,7 +97,7 @@ test("認証後は追加設定なしで公式の掲載情報を取得する", as
   expect(await response.json()).toMatchObject({ viewer });
 });
 
-test("Worker の状態なしで掲載号と版を確認し、1時間後と更新時のみ同じ号を再取得する", async () => {
+test("認証後は追加設定なしで公式 PDF を表示し、1時間後と更新時に同じ号を再確認する", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-19T12:00:00+09:00"));
   let article = 1;
@@ -111,6 +106,7 @@ test("Worker の状態なしで掲載号と版を確認し、1時間後と更新
   let checks = 0;
   let noStore = false;
   let blocked = false;
+  let pdfBlocked = false;
   vi.stubGlobal("fetch", async (url: string) => {
     const news = `https://urawa-corso.com/shop/item_news.jsp?id=${article}&shopid=90100&inc=0`;
     const pdf = "https://urawa-corso.com/shop/pdfimage.jsp?id=5";
@@ -132,6 +128,7 @@ test("Worker の状態なしで掲載号と版を確認し、1時間後と更新
       );
     if (url !== pdf) throw Error();
     downloads++;
+    if (pdfBlocked) return new Response(null, { status: 403 });
     return new Response(`%PDF-1.4\n${content}\n%%EOF`, {
       headers: {
         "content-type": "application/pdf",
@@ -146,26 +143,19 @@ test("Worker の状態なしで掲載号と版を確認し、1時間後と更新
         "X-Flyer-Version": prev?.headers.get("X-Flyer-Version") ?? "",
         "X-Flyer-Refresh": refresh ? "1" : "0",
       }),
-      env,
+      {},
       authenticated,
       files,
     );
-  const disabled = await serve(
-    post(),
-    { ...env, FUJI_PDF: undefined },
-    authenticated,
-    files,
-  );
-  expect(disabled.status).toBe(503);
-  expect(disabled.headers.get("X-Flyer-Source")).toContain("pdfimage.jsp?id=5");
-  expect(downloads).toBe(0);
   const first = await visit();
   expect(first.status).toBe(200);
+  expect(first.headers.get("Content-Type")).toBe("application/pdf");
+  expect(first.headers.get("Cache-Control")).toBe("private, no-store");
   const original = await first.text();
   const hit = await visit(first);
   expect(hit.status).toBe(204);
   expect((await hit.arrayBuffer()).byteLength).toBe(0);
-  expect([checks, downloads]).toEqual([3, 1]);
+  expect([checks, downloads]).toEqual([2, 1]);
   const forced = await visit(hit, true);
   expect(forced.status).toBe(204);
   expect(downloads).toBe(2);
@@ -190,6 +180,14 @@ test("Worker の状態なしで掲載号と版を確認し、1時間後と更新
   expect(uncached.status).toBe(200);
   expect(uncached.headers.has("X-Flyer-Hint")).toBe(false);
   expect(uncached.headers.has("X-Flyer-Version")).toBe(false);
+  pdfBlocked = true;
+  const unavailable = await visit(newIssue, true);
+  expect(unavailable.status).toBe(503);
+  expect(unavailable.body).toBeNull();
+  expect(unavailable.headers.get("X-Flyer-Source")).toContain(
+    "pdfimage.jsp?id=5",
+  );
+  pdfBlocked = false;
   blocked = true;
   expect((await visit(newIssue)).status).toBe(503);
   blocked = false;
