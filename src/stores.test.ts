@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { move, selectedIndex, stores } from "./stores";
 
-test("再読込では選択店、不明な指定ではヤオコーを開く", () => {
+test("URL で指定した店舗を開き、指定がないか不明なら先頭を開く", () => {
   expect(stores.map((s) => s.id)).toEqual([
     "yokado",
     "garden",
@@ -12,8 +12,8 @@ test("再読込では選択店、不明な指定ではヤオコーを開く", ()
   stores.forEach((store, i) => {
     expect(selectedIndex(`#${store.id}`)).toBe(i);
   });
-  expect(stores[selectedIndex("")].id).toBe("yaoko");
-  expect(stores[selectedIndex("#missing")].id).toBe("yaoko");
+  expect(selectedIndex("")).toBe(0);
+  expect(selectedIndex("#missing")).toBe(0);
 });
 
 test("左右キーは両端で循環し、Tabはブラウザに任せる", () => {
