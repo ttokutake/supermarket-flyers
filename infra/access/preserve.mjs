@@ -6,8 +6,6 @@ import {
 } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 
-import { policyWorkers } from "./worker.mjs";
-
 export function checked(ok) {
   if (!ok) throw new Error("STOP");
 }
@@ -80,7 +78,7 @@ export function policyPayload(policy, policyId) {
       policy.id === policyId &&
       (!own(policy, "uid") || policy.uid === policy.id) &&
       policy.reusable === true &&
-      policy.app_count === policyWorkers.length &&
+      policy.app_count === 1 &&
       typeof policy.name === "string" &&
       /^\S.{0,254}$/.test(policy.name) &&
       policy.decision === "allow" &&

@@ -106,7 +106,7 @@ function hash(value) {
     .digest("hex");
 }
 
-// Pin the shared Google IdP with the same selector domain as basketball-news.
+// Keep the original selector domain to preserve the pinned Google IdP.
 export function googleSelector(account, googleIdp) {
   return hash([
     "basketball-news/access/google-selector/v1",
@@ -125,7 +125,7 @@ async function observe(env, declaration, request, members, progress = {}) {
   const meta = await lookup(env, request);
   checked(meta.host === host);
   progress.stage = "AUDIT_INPUT";
-  const { policy, expected, app, listed, appBody, peer } = await audit(
+  const { policy, expected, app, listed, appBody } = await audit(
     { ...env, WORKER_PROOF: meta.proof },
     {
       hostname: host,
@@ -157,10 +157,10 @@ async function observe(env, declaration, request, members, progress = {}) {
     scope,
     actual,
     appBody,
-    fixed: hash([scope, omitDuration(appBody), fixedPolicy, peer]),
+    fixed: hash([scope, omitDuration(appBody), fixedPolicy]),
     // Meaningful even if a write is changed and changed back: compare both
     // timestamps as returned by Cloudflare in the preflight and immediately before PUT.
-    before: hash([scope, actual, app, policy, listed, peer]),
+    before: hash([scope, actual, app, policy, listed]),
   };
 }
 

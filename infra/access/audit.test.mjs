@@ -186,29 +186,15 @@ function reconcileFixture() {
     name: "single",
     decision: "allow",
     reusable: true,
-    app_count: 2,
+    app_count: 1,
     include: [{ email: { email: ownerEmail } }],
     require: [{ login_method: { id: expected.google_idp_id } }],
     exclude: [],
   };
-  const peerWorker = {
-    id: "e".repeat(32),
-    name: "basketball-news",
-    subdomain: {
-      enabled: true,
-      url: `https://${hostname.replace("supermarket-flyers", "basketball-news")}`,
-    },
-  };
-  const peer = {
-    ...structuredClone(app),
-    id: id(9),
-    name: "news",
-    destinations: [{ type: "worker", worker_id: peerWorker.id }],
-  };
-  const usage = { apps: [{ id: peer.id }, { id: app.id }], cross_account: [] };
-  const apps = [app, peer];
-  const info = { page: 1, total_pages: 1, count: 2, total_count: 2 };
-  const f = { expected, env, app, policy, apps, info, peer, peerWorker, usage };
+  const usage = { apps: [{ id: app.id }], cross_account: [] };
+  const apps = [app];
+  const info = { page: 1, total_pages: 1, count: 1, total_count: 1 };
+  const f = { expected, env, app, policy, apps, info, usage };
   f.policy.session_duration = "24h";
   f.policy.connection_rules = {
     rdp: { allowed_clipboard_local_to_remote_formats: ["text"] },
@@ -217,10 +203,7 @@ function reconcileFixture() {
   async function request(url, options = {}) {
     requests.push([url, options.method ?? "GET"]);
     const u = new URL(url);
-    if (
-      u.hostname === hostname ||
-      u.hostname === hostname.replace("supermarket-flyers", "basketball-news")
-    ) {
+    if (u.hostname === hostname) {
       assert.equal(options.redirect, "manual");
       assert.equal(options.headers, undefined);
       assert.ok(["/", "/listing/yaoko"].includes(u.pathname));
@@ -247,10 +230,7 @@ function reconcileFixture() {
         ...metadata,
         subdomain: { enabled: true, url: `https://${hostname}` },
       };
-    } else if (u.pathname.endsWith("/workers/workers/basketball-news"))
-      value = f.peerWorker;
-    else if (u.pathname.endsWith(`/apps/${id(9)}`)) value = f.peer;
-    else if (u.pathname.endsWith(`/policies/${id(2)}/usage`)) value = f.usage;
+    } else if (u.pathname.endsWith(`/policies/${id(2)}/usage`)) value = f.usage;
     else if (u.pathname.endsWith("/access/apps")) value = f.apps;
     else if (u.pathname.endsWith(`/apps/${id(1)}`)) value = f.app;
     else if (u.pathname.endsWith(`/policies/${id(2)}`)) value = f.policy;
@@ -272,7 +252,7 @@ function reconcileFixture() {
         result: structuredClone(value),
         result_info:
           value === f.usage
-            ? { page: 1, count: 2, total_count: 2, per_page: 50 }
+            ? { page: 1, count: 1, total_count: 1, per_page: 50 }
             : f.info,
       }),
     };
@@ -322,8 +302,8 @@ test("failed reads only report a fixed stage, with no response data", async () =
 
 test("optional page metadata can be absent only with a verified total", async () => {
   for (const info of [
-    { total_count: 2 },
-    { page: 1, per_page: 50, count: 2, total_count: 2 },
+    { total_count: 1 },
+    { page: 1, per_page: 50, count: 1, total_count: 1 },
   ]) {
     const f = reconcileFixture();
     f.info = info;
@@ -343,7 +323,7 @@ test("without a total, only an empty and consistent second page proves completen
       true,
       {
         result: [],
-        result_info: { page: 2, per_page: 50, count: 0, total_count: 2 },
+        result_info: { page: 2, per_page: 50, count: 0, total_count: 1 },
       },
     ],
     [false, { result: [{}] }],
@@ -381,14 +361,14 @@ test("partial pages and contradictory metadata stop the plan", async () => {
   for (const info of [
     null,
     [],
-    { total_count: 1 },
-    { total_count: 3 },
+    { total_count: 0 },
+    { total_count: 2 },
     { total_count: "2" },
-    { total_count: 2, page: 2 },
-    { total_count: 2, total_pages: 2 },
-    { total_count: 2, count: 1 },
-    { total_count: 2, per_page: 1 },
-    { total_count: 2, page: null },
+    { total_count: 1, page: 2 },
+    { total_count: 1, total_pages: 2 },
+    { total_count: 1, count: 2 },
+    { total_count: 1, per_page: 1 },
+    { total_count: 1, page: null },
   ]) {
     const f = reconcileFixture();
     f.info = info;
@@ -587,7 +567,7 @@ for (const [name, mutate] of Object.entries({
     f.app.options_preflight_bypass = true;
   },
   detached: (f) => {
-    f.policy.app_count = 1;
+    f.policy.app_count = 0;
   },
   "missing count": (f) => {
     delete f.policy.app_count;
@@ -645,49 +625,16 @@ for (const [name, mutate] of Object.entries({
   });
 }
 
-test("only the declared pair can use the policy, with matching Worker and Google evidence", async () => {
+test("only the Flyers app may use the policy", async () => {
   for (const mutate of [
     (f) => {
-      f.peerWorker.subdomain.enabled = false;
+      f.policy.app_count = 2;
     },
     (f) => {
-      f.peerWorker.subdomain.url = "https://basketball-news.other.workers.dev";
+      f.usage.apps = [];
     },
     (f) => {
-      f.peerWorker.name = "other";
-    },
-    (f) => {
-      f.peerWorker.id = metadata.id;
-    },
-    (f) => {
-      f.peer.destinations[0].worker_id = "a".repeat(32);
-    },
-    (f) => {
-      f.peer.allowed_idps = [id(4)];
-    },
-    (f) => {
-      f.peer.auto_redirect_to_identity = false;
-    },
-    (f) => {
-      f.peer.policies[0].id = id(6);
-    },
-    (f) => {
-      f.peer.policies[0].precedence = 2;
-    },
-    (f) => {
-      f.peer.policies[0].account_id = "e".repeat(32);
-    },
-    (f) => {
-      f.peer.options_preflight_bypass = true;
-    },
-    (f) => {
-      f.peer.policies.push({ id: id(4) });
-    },
-    (f) => {
-      f.apps[1] = { ...f.peer, tags: [] };
-    },
-    (f) => {
-      f.usage.apps[0].id = id(1);
+      f.usage.apps.push({ id: f.app.id });
     },
     (f) => {
       f.usage.apps[0].id = id(7);
@@ -700,15 +647,6 @@ test("only the declared pair can use the policy, with matching Worker and Google
     },
     (f) => {
       delete f.usage.cross_account;
-    },
-    (f) => {
-      const p = addPeer(f);
-      p.destinations = [
-        {
-          type: "public",
-          uri: `${new URL(f.peerWorker.subdomain.url).hostname}/nested`,
-        },
-      ];
     },
   ]) {
     const f = reconcileFixture();
@@ -730,7 +668,6 @@ test("Access app and policy read failures remain distinguishable and never autho
     [`/policies/${id(2)}/usage`, "POLICY_USAGE_READ_DENIED"],
     [`/policies/${id(2)}`, "POLICY_READ_DENIED"],
     [`/apps/${id(1)}`, "APP_DETAILS_DENIED"],
-    [`/apps/${id(9)}`, "PEER_DETAILS_DENIED"],
     [null, "LIST_EMPTY"],
   ]) {
     const f = reconcileFixture();
@@ -748,7 +685,7 @@ test("Access app and policy read failures remain distinguishable and never autho
   }
 });
 
-test("the shared policy is compared on both Workers but only the Flyers app can be written", async () => {
+test("the policy is read-only and only the Flyers app can be written", async () => {
   const f = reconcileFixture();
   const base = f.raw(f.baseline);
   assert.deepEqual(await planAccess(f.env, base, base, f.request), {

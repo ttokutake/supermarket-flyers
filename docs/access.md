@@ -24,12 +24,11 @@ node --test infra/workers-builds/check-workers-builds.test.mjs infra/access/audi
 - [main の反映](../.github/workflows/builds-apply.yml) は宣言か反映ワークフローの変更時に実行します。前後の宣言と実設定を照合し、対象の差分だけを反映して読み戻します。初回の Access 宣言で既存設定を上書きしません。
 - 取り消すときは変更した宣言を前の値に戻して PR を作ります。照合が失敗したら対象 Worker、ログイン条件、トークン権限を確認します。アプリへのログインと設定管理の認証は別です。
 
-## バスケニュースと共有するポリシー
+## Access ポリシーの照合
 
-[共有先の宣言](../infra/access/worker.mjs) にある Worker と、Cloudflare が返すポリシーの利用先を両リポジトリで照合します。現在はスーパーのチラシとバスケニュースの2つです。共有先を変えるときは両方の宣言を更新します。
+ポリシーの利用先はスーパーのチラシだけです。アプリ一覧と詳細、ポリシーの利用件数と利用先 ID を照合し、他のアプリや別アカウントでの利用があれば停止します。
 
-- 共有ポリシーの期限と許可メールは [バスケニュース](https://github.com/ttokutake/basketball-news/tree/main/infra/access) からだけ変更します。変更は両アプリに及びます。反映後にチラシの宣言を合わせて照合します。
-- チラシから更新できる Access 設定はチラシ自身のアプリ期限だけです。共有ポリシーへの書き込みが必要な差分では `SHARED_POLICY_OWNER` で停止します。
+このリポジトリから更新できる Access 設定はチラシ自身のアプリ期限だけです。ポリシーの期限や許可メールへの書き込みが必要な差分では `SHARED_POLICY_OWNER` で停止します。
 
 ## GitHub の登録先
 
@@ -45,4 +44,4 @@ node --test infra/workers-builds/check-workers-builds.test.mjs infra/access/audi
 
 両 Environment ともに main だけを許可します。読み取りには Worker メタデータ、Workers CI Read、`Access: Apps Read`、`Access: Policies Read` が必要です。アプリとポリシーの読み取り権限は別々に確認します。書き込み用にも照合に必要な読み取り権限を付けます。チラシ側で変更するのは Builds とチラシのアプリなので、Access の編集は `Access: Apps Edit` のみです。
 
-[Access の宣言](../infra/access/access.json) の `google_idp_selector` は、バスケニュースと共用する既存の Google 連携を識別します。照合時は同じアカウントと Google IdP から同じ値を計算します。GitHub へのセレクタ登録や新しい OAuth クライアントは不要です。本人メールは照合専用です。Worker にメールや AUD を再登録する必要はありません。
+[Access の宣言](../infra/access/access.json) の `google_idp_selector` は、既存の Google 連携を識別します。照合時は同じアカウントと Google IdP から同じ値を計算します。GitHub へのセレクタ登録や新しい OAuth クライアントは不要です。本人メールは照合専用です。Worker にメールや AUD を再登録する必要はありません。
