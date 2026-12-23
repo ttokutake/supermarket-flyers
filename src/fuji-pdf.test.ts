@@ -28,6 +28,7 @@ test("公式PDFの配信先と形式を限定し、認証や転送を使わな�
     headers: {
       Accept: "application/pdf",
       "User-Agent": "Supermarket-Flyers/1.0",
+      "Accept-Language": "ja",
     },
     signal,
     cache: "no-store",

@@ -114,11 +114,8 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
   let ended = false;
   let newsBlocked = false;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-    if (
-      !new Headers(init.headers)
-        .get("User-Agent")
-        ?.startsWith("Supermarket-Flyers/")
-    )
+    const headers = new Headers(init.headers);
+    if (!headers.get("User-Agent")?.startsWith("Supermarket-Flyers/"))
       return new Response(null, { status: 403 });
     const news = `https://urawa-corso.com/shop/item_news.jsp?id=${article}&shopid=90100&inc=0`;
     const pdf = "https://urawa-corso.com/shop/pdfimage.jsp?id=5";
@@ -141,7 +138,8 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
           "X-Flyer-Error": "upstream detail",
         },
       });
-    if (url === news && ended)
+    // Corso can return the expiry page with HTTP 200 when no language is sent.
+    if (url === news && (ended || !headers.has("Accept-Language")))
       return new Response(
         '<article><div class="out_term">この情報は公開期間が終了しています。</div></article>',
         html,
