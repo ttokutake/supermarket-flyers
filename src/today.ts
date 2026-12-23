@@ -121,22 +121,54 @@ function pictures(
   paper.setAttribute("aria-label", "チラシの紙面");
   view.replaceChildren(paper);
   let zoom = 100;
-  function scale(value: number) {
-    const ratio = value / zoom;
-    const x =
-      (paper.scrollLeft + paper.clientWidth / 2) * ratio -
-      paper.clientWidth / 2;
-    const y =
-      (paper.scrollTop + paper.clientHeight / 2) * ratio -
-      paper.clientHeight / 2;
-    zoom = value;
-    paper.style.setProperty("--size", `${value}%`);
-    paper.scrollTo(value === 100 ? 0 : x, value === 100 ? 0 : y);
-    btn("fit").textContent = `${value}%`;
-    btn("smaller").disabled = value === 100;
-    btn("bigger").disabled = value === 400;
+  function anchor(x: number, y: number) {
+    return { x: paper.scrollLeft + x, y: paper.scrollTop + y, zoom };
   }
+  function scale(
+    value: number,
+    x = paper.clientWidth / 2,
+    y = paper.clientHeight / 2,
+    from = anchor(x, y),
+  ) {
+    zoom = Math.min(400, Math.max(100, Math.round(value)));
+    const ratio = zoom / from.zoom;
+    paper.style.setProperty("--size", `${zoom}%`);
+    paper.scrollTo(
+      zoom === 100 ? 0 : from.x * ratio - x,
+      zoom === 100 ? 0 : from.y * ratio - y,
+    );
+    btn("fit").textContent = `${zoom}%`;
+    btn("smaller").disabled = zoom === 100;
+    btn("bigger").disabled = zoom === 400;
+  }
+
+  // Keep the point under the initial midpoint between the two fingers.
+  let pinch: (ReturnType<typeof anchor> & { distance: number }) | undefined;
+  function touch(event: TouchEvent) {
+    const touches = event.targetTouches;
+    if (touches.length !== 2) {
+      pinch = undefined;
+      return;
+    }
+    const [a, b] = touches;
+    const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const rect = paper.getBoundingClientRect();
+    const x = (a.clientX + b.clientX) / 2 - rect.left;
+    const y = (a.clientY + b.clientY) / 2 - rect.top;
+    if (event.type === "touchstart") {
+      if (event.cancelable) event.preventDefault();
+      pinch = distance ? { ...anchor(x, y), distance } : undefined;
+    } else if (pinch) {
+      scale((pinch.zoom * distance) / pinch.distance, x, y, pinch);
+    }
+  }
+  paper.ontouchstart = touch;
+  paper.addEventListener("touchmove", touch, { passive: true });
+  paper.ontouchend = paper.ontouchcancel = () => {
+    pinch = undefined;
+  };
   function draw(n: number) {
+    pinch = undefined;
     const side =
       images.length === 2
         ? n === 0
