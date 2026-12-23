@@ -1,6 +1,6 @@
 # Workers Builds と Access
 
-本番は [スーパーのチラシ](https://supermarket-flyers.tadatoshi-tokutake.workers.dev/) の本人限定デモです。アプリのデプロイは Cloudflare Workers Builds が行い、GitHub Actions が Builds と Access の設定を管理します。
+本番の [スーパーのチラシ](https://supermarket-flyers.tadatoshi-tokutake.workers.dev/) は本人の Google ログイン後に公式チラシを表示します。アプリのデプロイは Cloudflare Workers Builds が行い、GitHub Actions が Builds と Access の設定を管理します。
 
 ## ビルドと配信
 
@@ -14,7 +14,7 @@ node --test infra/workers-builds/check-workers-builds.test.mjs infra/access/audi
 
 - [Workers Builds の宣言](../infra/workers-builds/workers-builds.json) は main のビルドを `pnpm run build`、デプロイを `npx wrangler deploy` に指定します。非本番ブランチのビルドは `previews_enabled: false` で停止します。公開プレビュー URL とは別の設定です。ビルド変数とデプロイトークンは対象外です。
 - `infra/package-worker.mjs` は Vite の出力と PDF.js を `.worker/index.mjs` にまとめます。[Cloudflare の静的アセットルーター](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) は `ctx.access` を引き継がないため、HTML・画像・スクリプトも Worker 内で認証します。
-- [Wrangler](../wrangler.jsonc) は既存の workers.dev ホストを維持し、プレビューと追加ルートは無効です。全経路で `ctx.access` がなければ403を返します。`FLYERS_MODE` は未設定か `demo`、`FUJI_PDF` は無効のままです。
+- [Wrangler](../wrangler.jsonc) は既存の workers.dev ホストを維持し、プレビューと追加ルートは無効です。全経路で `ctx.access` がなければ403を返します。富士ガーデンの PDF 本文は `FUJI_PDF` が `enabled` のときだけ配信します。未設定時は公式 PDF へのリンクを表示します。
 
 ## 設定変更と復旧
 
