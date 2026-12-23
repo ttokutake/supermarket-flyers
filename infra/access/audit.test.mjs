@@ -57,6 +57,7 @@ test("Google selector matches the basketball-news fixture for the same account a
   );
 });
 
+const ownerEmail = "demo@example.org";
 const runContext = {
   GITHUB_RUN_ID: "123",
   GITHUB_RUN_ATTEMPT: "1",
@@ -158,7 +159,7 @@ function reconcileFixture() {
   const env = {
     ...runContext,
     ACCESS_ACCOUNT_ID: "a".repeat(32),
-    ACCESS_OWNER_EMAIL: "demo@example.org",
+    ACCESS_ALLOWED_EMAILS_JSON: JSON.stringify([ownerEmail]),
     GITHUB_REPOSITORY: "ttokutake/supermarket-flyers",
     GITHUB_REF: "refs/heads/main",
     GITHUB_REF_PROTECTED: "true",
@@ -186,7 +187,7 @@ function reconcileFixture() {
     decision: "allow",
     reusable: true,
     app_count: 2,
-    include: [{ email: { email: env.ACCESS_OWNER_EMAIL } }],
+    include: [{ email: { email: ownerEmail } }],
     require: [{ login_method: { id: expected.google_idp_id } }],
     exclude: [],
   };
@@ -758,7 +759,10 @@ test("the shared policy is compared on both Workers but only the Flyers app can 
   assert.deepEqual(await planAccess(f.env, base, changed, f.request), {
     status: "STOP: SHARED_POLICY_OWNER",
   });
-  f.env.ACCESS_ALLOWED_EMAILS_JSON = '[["guest","guest@example.test"]]';
+  f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify([
+    ownerEmail,
+    "guest@example.test",
+  ]);
   const members = f.raw({
     ...f.baseline,
     admission: "google-email-allowlist",
@@ -774,6 +778,7 @@ test("the shared policy is compared on both Workers but only the Flyers app can 
     field: null,
   });
   f.policy.include = owner;
+  f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify([ownerEmail]);
   f.policy.session_duration = "25h";
   assert.deepEqual(await planAccess(f.env, base, changed, f.request), {
     status: "MATCH: DECLARED",
@@ -904,7 +909,7 @@ test("declaration changes and Git reversions preserve every other writable field
       request: f.request,
     });
     assert.ok(Buffer.isBuffer(capsule));
-    assert.ok(!capsule.includes(f.env.ACCESS_OWNER_EMAIL));
+    assert.ok(!capsule.includes(ownerEmail));
     assert.ok(f.requests.every(([, method]) => method === "GET"));
     const { id: target, ...body } = f.app;
     let sent;
@@ -1090,7 +1095,7 @@ test("an uncertain response is followed by GET only, with no blind retry", async
   assert.equal(f.requests.filter(([, method]) => method === "PUT").length, 1);
 });
 
-test("Owner-only declarations ignore unused mappings but still require the exact single owner", async () => {
+test("Single-member declarations require exactly one matching address", async () => {
   const f = reconcileFixture();
   const before = f.raw(f.baseline);
   const explicit = f.raw({
@@ -1098,24 +1103,16 @@ test("Owner-only declarations ignore unused mappings but still require the exact
     admission: "google-email-allowlist",
     email_aliases: ["owner"],
   });
-  for (const value of [
-    undefined,
-    "",
-    "{",
-    '[["owner","other@example.test"]]',
-  ]) {
-    f.env.ACCESS_ALLOWED_EMAILS_JSON = value;
-    for (const desired of [before, explicit]) {
-      assert.deepEqual(await planAccess(f.env, before, desired, f.request), {
-        status: "MATCH: DECLARED",
-        field: null,
-      });
-    }
+  for (const desired of [before, explicit]) {
+    assert.deepEqual(await planAccess(f.env, before, desired, f.request), {
+      status: "MATCH: DECLARED",
+      field: null,
+    });
   }
   for (const addresses of [
-    [f.env.ACCESS_OWNER_EMAIL.toUpperCase()],
-    [f.env.ACCESS_OWNER_EMAIL, "other@example.test"],
-    [f.env.ACCESS_OWNER_EMAIL, f.env.ACCESS_OWNER_EMAIL],
+    [ownerEmail.toUpperCase()],
+    [ownerEmail, "other@example.test"],
+    [ownerEmail, ownerEmail],
   ]) {
     f.policy.include = addresses.map((email) => ({ email: { email } }));
     assert.match(
@@ -1126,7 +1123,7 @@ test("Owner-only declarations ignore unused mappings but still require the exact
   assert.ok(f.requests.every(([, method]) => method === "GET"));
 });
 
-test("Both addition and removal reject ambiguous, malformed or missing alias registrations", async () => {
+test("Both addition and removal reject missing, malformed and legacy registrations", async () => {
   const f = reconcileFixture();
   const owner = f.raw(f.baseline);
   const expanded = f.raw({
@@ -1134,20 +1131,20 @@ test("Both addition and removal reject ambiguous, malformed or missing alias reg
     admission: "google-email-allowlist",
     email_aliases: ["guest", "owner"],
   });
-  const pair = ["guest", "Guest@example.test"];
   for (const value of [
+    undefined,
     "",
     "{",
-    '{"guest":"first@example.test","guest":"second@example.test"}',
-    JSON.stringify([pair, ["guest", "second@example.test"]]),
-    JSON.stringify([pair, pair]),
-    JSON.stringify([pair, ["other", "guest@example.test"]]),
-    JSON.stringify([pair, ["owner", "other@example.test"]]),
-    JSON.stringify([["guest", f.env.ACCESS_OWNER_EMAIL]]),
-    JSON.stringify([["guest", "*@example.test"]]),
-    JSON.stringify([[...pair, "unexpected"]]),
-    JSON.stringify([pair, [null, "other@example.test"]]),
+    "null",
     "[]",
+    "{}",
+    JSON.stringify([["guest", "guest@example.test"]]),
+    JSON.stringify([
+      ["owner", ownerEmail],
+      ["guest", "guest@example.test"],
+    ]),
+    JSON.stringify([ownerEmail, null]),
+    JSON.stringify([ownerEmail, ownerEmail]),
   ]) {
     f.env.ACCESS_ALLOWED_EMAILS_JSON = value;
     for (const [base, desired] of [
@@ -1170,9 +1167,8 @@ test("Flat email list matches exactly the declared members without a separate ow
     admission: "google-email-allowlist",
     email_aliases: ["owner", "partner"],
   });
-  const owner = f.env.ACCESS_OWNER_EMAIL;
+  const owner = ownerEmail;
   const partner = "partner@example.test";
-  delete f.env.ACCESS_OWNER_EMAIL;
   f.policy.include.push({ email: { email: partner } });
   const plan = (addresses) => {
     f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify(addresses);

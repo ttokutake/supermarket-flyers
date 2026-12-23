@@ -15,36 +15,19 @@ export function validMembers(names) {
   );
 }
 
-function registrations(env, base, desired) {
-  const aliases = [...base.email_aliases, ...desired.email_aliases];
-  // Accept the previous registration until the repository secret is migrated.
-  const entries = aliases.some((name) => name !== "owner")
-    ? JSON.parse(env.ACCESS_ALLOWED_EMAILS_JSON)
-    : [];
-  checked(Array.isArray(entries));
-  if (entries.some((entry) => typeof entry === "string")) {
-    const names = ["owner", ...new Set(aliases.filter((n) => n !== "owner"))];
-    checked(entries.length === names.length);
-    return names.map((name, i) => [name, entries[i]]);
-  }
-  checked(entries.length <= 7);
-  entries.push(["owner", env.ACCESS_OWNER_EMAIL]);
-  return entries;
-}
-
 export function policyMembers(env, base, desired) {
-  const entries = registrations(env, base, desired);
+  const addresses = JSON.parse(env.ACCESS_ALLOWED_EMAILS_JSON);
+  const aliases = [
+    ...new Set(["owner", ...base.email_aliases, ...desired.email_aliases]),
+  ];
+  checked(Array.isArray(addresses) && addresses.length === aliases.length);
   const byName = new Map();
   const byEmail = new Map();
   const seen = new Set();
-  for (const pair of entries) {
-    checked(Array.isArray(pair) && pair.length === 2);
-    const [name, address] = pair;
+  for (const [i, address] of addresses.entries()) {
+    const name = aliases[i];
     checked(
-      typeof name === "string" &&
-        alias.test(name) &&
-        !byName.has(name) &&
-        typeof address === "string" &&
+      typeof address === "string" &&
         address.length <= 254 &&
         email.test(address) &&
         !seen.has(address.toLowerCase()),
@@ -54,8 +37,6 @@ export function policyMembers(env, base, desired) {
     byName.set(name, address);
     byEmail.set(address, name);
   }
-  const aliases = [...base.email_aliases, ...desired.email_aliases];
-  checked(aliases.every((name) => byName.has(name)));
   return {
     read(rules) {
       if (!Array.isArray(rules)) return null;
