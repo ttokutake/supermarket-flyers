@@ -112,6 +112,7 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
   let blocked = false;
   let pdfBlocked = false;
   let ended = false;
+  let newsBlocked = false;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (
       !new Headers(init.headers)
@@ -132,6 +133,14 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
         html,
       );
     }
+    if (url === news && newsBlocked)
+      return new Response("upstream detail", {
+        status: 403,
+        headers: {
+          "Set-Cookie": "private=example",
+          "X-Flyer-Error": "upstream detail",
+        },
+      });
     if (url === news && ended)
       return new Response(
         '<article><div class="out_term">この情報は公開期間が終了しています。</div></article>',
@@ -194,8 +203,17 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
   const newIssue = await visit(changed);
   expect(newIssue.status).toBe(200);
   expect(await newIssue.text()).toBe(next);
-  ended = true;
   const previousDownloads = downloads;
+  newsBlocked = true;
+  const rejected = await visit(newIssue);
+  expect(rejected.status).toBe(503);
+  expect(rejected.body).toBeNull();
+  expect(rejected.headers.get("X-Flyer-Error")).toBe("news-403");
+  expect(rejected.headers.has("Set-Cookie")).toBe(false);
+  expect(rejected.headers.has("X-Flyer-Source")).toBe(false);
+  expect(downloads).toBe(previousDownloads);
+  newsBlocked = false;
+  ended = true;
   const expired = await visit(newIssue);
   expect(expired.status).toBe(503);
   expect(expired.headers.get("X-Flyer-Error")).toBe("ended");
