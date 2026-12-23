@@ -3,7 +3,6 @@ import { sources } from "./official";
 import { serve } from "./worker";
 
 const env = {
-  FLYERS_MODE: "live",
   FUJI_PDF: "enabled",
 };
 const origin = "https://flyers.invalid";
@@ -11,6 +10,7 @@ const authenticated = { access: { aud: "fixture" } };
 const files: Parameters<typeof serve>[3] = {
   "/index.html": ["text/html", '<html lang="ja">home</html>'],
   "/assets/index.js": ["text/javascript", "app"],
+  "/fuji-reader/pdf.min.mjs": ["text/javascript", "pdf"],
   "/fuji-reader/pdf.worker.min.mjs": ["text/javascript", "reader"],
 };
 const post = (extra = {}) =>
@@ -59,12 +59,7 @@ test("未認証のリクエストはヘッダーにかかわらず全経路で�
 test("Access 認証済みなら追加の登録なしで表示し、同一オリジンの制限は維持する", async () => {
   vi.stubGlobal("fetch", vi.fn());
   for (const path of ["/", ...Object.keys(files)]) {
-    const r = await serve(
-      new Request(origin + path),
-      env,
-      authenticated,
-      files,
-    );
+    const r = await serve(new Request(origin + path), {}, authenticated, files);
     expect(r.status).toBe(200);
     expect(r.headers.get("cache-control")).toBe("private, no-store");
   }
@@ -84,46 +79,27 @@ test("Access 認証済みなら追加の登録なしで表示し、同一オリ�
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("デモは共通画面だけを配信し、実データの取得とPDFは拒否する", async () => {
-  vi.stubGlobal("fetch", vi.fn());
-  for (const mode of [undefined, "demo", "LIVE", ""]) {
-    const config = mode === undefined ? {} : { FLYERS_MODE: mode };
-    const req = new Request(origin);
-    expect((await serve(req, config, {}, files)).status).toBe(403);
-    const response = await serve(req, config, authenticated, files);
-    const html = await response.text();
-    expect(response.status).toBe(200);
-    expect(html).toContain("<html data-demo ");
-    expect(response.headers.get("content-security-policy")).toContain(
-      "default-src 'none'",
-    );
-    const asset = await serve(
-      new Request(`${origin}/assets/index.js`),
-      config,
-      authenticated,
-      files,
-    );
-    expect(await asset.text()).toBe("app");
-    for (const request of [
-      post(),
-      ...[
-        "/?mode=live",
-        "/listing/yaoko",
-        "/listing/inageya",
-        "/listing/yokado",
-        "/fuji-reader/pdf.worker.min.mjs",
-      ].map(
-        (path) =>
-          new Request(origin + path, {
-            headers: { "Sec-Fetch-Site": "same-origin" },
-          }),
-      ),
-    ])
-      expect((await serve(request, config, authenticated, files)).status).toBe(
-        403,
-      );
-  }
-  expect(fetch).not.toHaveBeenCalled();
+test("認証後は追加設定なしで公式の掲載情報を取得する", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-21T00:00:00+09:00"));
+  const viewer = "https://inageya-web.net/daily_chirashi_a/";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          `いなげや浦和ときわ店<li><a url="${viewer}">スマホ版</a><span class="chirashiData">12/21〜12/23</span></li>`,
+          { headers: { "Content-Type": "text/html" } },
+        ),
+    ),
+  );
+  const req = new Request(`${origin}/listing/inageya`, {
+    headers: { "Sec-Fetch-Site": "same-origin" },
+  });
+  const response = await serve(req, {}, authenticated, files);
+  expect(fetch).toHaveBeenCalledWith(sources.inageya, expect.anything());
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ viewer });
 });
 
 test("Worker の状態なしで掲載号と版を確認し、1時間後と更新時のみ同じ号を再取得する", async () => {
