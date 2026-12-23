@@ -273,7 +273,7 @@ function reconcileFixture() {
     policy_hours: 24,
   };
   const raw = (d) => `${JSON.stringify(d, null, 2)}\n`;
-  return { ...f, requests, request, baseline, raw };
+  return Object.assign(f, { requests, request, baseline, raw });
 }
 
 test("failed reads only report a fixed stage, with no response data", async () => {
@@ -301,6 +301,54 @@ test("failed reads only report a fixed stage, with no response data", async () =
     );
     assert.deepEqual(plan, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
     assert.deepEqual(reports, [stage]);
+    assert.ok(f.requests.every(([, method]) => method === "GET"));
+  }
+});
+
+test("optional page metadata can be absent only with a verified total", async () => {
+  for (const info of [
+    { total_count: 2 },
+    { page: 1, per_page: 50, count: 2, total_count: 2 },
+  ]) {
+    const f = reconcileFixture();
+    addPeer(f);
+    f.info = info;
+    const base = f.raw(f.baseline);
+    assert.deepEqual(await planAccess(f.env, base, base, f.request), {
+      status: "MATCH: DECLARED",
+      field: null,
+    });
+    assert.ok(f.requests.every(([, method]) => method === "GET"));
+  }
+});
+
+test("missing totals, partial pages and contradictory metadata stop the plan", async () => {
+  for (const info of [
+    undefined,
+    {},
+    { total_count: 1 },
+    { total_count: 3 },
+    { total_count: "2" },
+    { total_count: 2, page: 2 },
+    { total_count: 2, total_pages: 2 },
+    { total_count: 2, count: 1 },
+    { total_count: 2, per_page: 1 },
+    { total_count: 2, page: null },
+  ]) {
+    const f = reconcileFixture();
+    addPeer(f);
+    f.info = info;
+    const base = f.raw(f.baseline);
+    const reports = [];
+    const plan = await planAccess(
+      f.env,
+      base,
+      f.raw({ ...f.baseline, app_hours: 23 }),
+      f.request,
+      (stage) => reports.push(stage),
+    );
+    assert.deepEqual(plan, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
+    assert.match(reports[0], /^LIST_(TOTAL|PAGINATION|IDS)$/);
     assert.ok(f.requests.every(([, method]) => method === "GET"));
   }
 });
@@ -510,6 +558,10 @@ for (const [name, mutate] of Object.entries({
   },
   exclude: (f) => {
     f.policy.exclude = [{}];
+  },
+  "duplicate application ID without optional pagination fields": (f) => {
+    addPeer(f).id = f.app.id;
+    f.info = { total_count: 2 };
   },
   "partial inventory": (f) => {
     f.info.total_pages = 2;
