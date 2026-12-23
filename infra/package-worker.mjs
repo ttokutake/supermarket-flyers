@@ -16,15 +16,15 @@ const files = {};
 // Verify the renderer copied from the locked pdfjs-dist package.
 const renderer = {
   "pdf.min.mjs":
-    "2221020ea508479dcc1221f36f2731656339230097c69ba1f78802832c0ad685",
+    "e0be3863c23c8af2305b16548febd58e7f8874a460253317d7771cddbc1c0f6d",
   "pdf.worker.min.mjs":
-    "51a2fd1ea47f1a9b0814e65e0c336c739c54957795ee774e8f93cb81e8028dd1",
+    "0613f41490dd6aaceed7a93fbbd38c85e6d6aa60474b6588c6e7709cfbe18cb3",
   LICENSE: "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
 };
 for (const [name, digest] of Object.entries(renderer)) {
   const bytes = readFileSync(`${root}/fuji-reader/${name}`);
   if (createHash("sha256").update(bytes).digest("hex") !== digest)
-    throw Error("Expected pdfjs-dist 5.6.205");
+    throw Error("Expected pdfjs-dist 6.2.108");
 }
 const assets = readdirSync(`${root}/assets`);
 for (const name of assets)
