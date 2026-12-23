@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
-import { workerPreserveDraft } from "./application-payload.mjs";
 import { audit } from "./audit.mjs";
 import { policyMembers, validMembers } from "./policy-members.mjs";
 import {
@@ -83,14 +82,10 @@ export function threeWay(base, desired, live) {
   )
     return { status: "STOP: BASE_DRIFT" };
   const field = changed.find((key) => !matches(live, desired, key));
+  if (field && field !== "app_hours")
+    return { status: "STOP: SHARED_POLICY_OWNER" };
   return field
-    ? {
-        status:
-          field === "email_aliases"
-            ? "PLAN: ALLOWLIST_CHANGE"
-            : "PLAN: DURATION_CHANGE",
-        field,
-      }
+    ? { status: "PLAN: DURATION_CHANGE", field }
     : { status: "MATCH: DECLARED", field: null };
 }
 
@@ -130,7 +125,7 @@ async function observe(env, declaration, request, members, progress = {}) {
   const meta = await lookup(env, request);
   checked(meta.host === host);
   progress.stage = "AUDIT_INPUT";
-  const { policy, expected, app, listed } = await audit(
+  const { policy, expected, app, listed, appBody, peer } = await audit(
     { ...env, WORKER_PROOF: meta.proof },
     {
       hostname: host,
@@ -147,8 +142,6 @@ async function observe(env, declaration, request, members, progress = {}) {
   );
   progress.stage = "APP_PROJECTION";
   checked(expected.worker_id === meta.tag && expected.hostname === host);
-  const appBody = workerPreserveDraft(listed, app, expected, account, policy);
-  checked(appBody);
   const scope = { repo, account, app: app.id, policy: policy.id };
   progress.stage = "POLICY_PROJECTION";
   const policyBody = policyPayload(policy, expected.policy_id);
@@ -164,11 +157,10 @@ async function observe(env, declaration, request, members, progress = {}) {
     scope,
     actual,
     appBody,
-    policyBody,
-    fixed: hash([scope, omitDuration(appBody), fixedPolicy]),
+    fixed: hash([scope, omitDuration(appBody), fixedPolicy, peer]),
     // Meaningful even if a write is changed and changed back: compare both
     // timestamps as returned by Cloudflare in the preflight and immediately before PUT.
-    before: hash([scope, actual, app, policy, listed]),
+    before: hash([scope, actual, app, policy, listed, peer]),
   };
 }
 
@@ -270,7 +262,7 @@ function backupState(state, field, reference) {
   return {
     field,
     before: state.actual,
-    original: field === "app_hours" ? state.appBody : state.policyBody,
+    original: state.appBody,
     reference,
   };
 }
@@ -327,19 +319,14 @@ export async function applyAccess(
     const last = await observe(env, base, request, members);
     checked(last.before === first.before);
     await confirmMain();
-    const app = plan.field === "app_hours";
-    const target = app ? last.scope.app : last.scope.policy;
-    const body = {
-      ...(app ? last.appBody : last.policyBody),
-      ...(plan.field === "email_aliases"
-        ? { include: members.write(desired.email_aliases) }
-        : { session_duration: `${desired[plan.field]}h` }),
-    };
+    checked(plan.field === "app_hours");
+    const target = last.scope.app;
+    const body = { ...last.appBody, session_duration: `${desired.app_hours}h` };
     attempted = true;
     let acknowledged = false;
     try {
       const response = await request(
-        `https://api.cloudflare.com/client/v4/accounts/${last.scope.account}/access/${app ? "apps" : "policies"}/${target}`,
+        `https://api.cloudflare.com/client/v4/accounts/${last.scope.account}/access/apps/${target}`,
         {
           method: "PUT",
           redirect: "error",
