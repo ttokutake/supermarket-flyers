@@ -1,9 +1,6 @@
 import { createHash } from "node:crypto";
 
 const name = "supermarket-flyers";
-// The policy is written by its owner. This repository only updates its own app.
-const policyOwner = "basketball-news";
-export const policyWorkers = Object.freeze([name, policyOwner]);
 const id = (v) => typeof v === "string" && /^[a-f0-9]{32}$/.test(v);
 const minute = () => Math.floor(Date.now() / 60000);
 
@@ -14,7 +11,7 @@ function digest(env, account, worker, host, time) {
     !/^[1-9]\d*$/.test(env.GITHUB_RUN_ID) ||
     env.GITHUB_RUN_ATTEMPT !== "1" ||
     !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA) ||
-    !policyWorkers.includes(host.split(".")[0]) ||
+    !host.startsWith(`${name}.`) ||
     !/^[a-z0-9-]+\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/.test(
       host,
     )
@@ -51,12 +48,11 @@ export function verified(env, e, now = minute()) {
   return false;
 }
 
-export async function lookup(env, request = fetch, worker = name) {
-  if (!policyWorkers.includes(worker)) throw new Error();
+export async function lookup(env, request = fetch) {
   const { ACCESS_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = env;
   if (!id(account) || !token || !/^[^\s]+$/.test(token)) throw new Error();
   const response = await request(
-    `https://api.cloudflare.com/client/v4/accounts/${account}/workers/workers/${worker}`,
+    `https://api.cloudflare.com/client/v4/accounts/${account}/workers/workers/${name}`,
     {
       method: "GET",
       redirect: "error",
@@ -70,14 +66,14 @@ export async function lookup(env, request = fetch, worker = name) {
     success !== true ||
     !Array.isArray(errors) ||
     errors.length ||
-    result.name !== worker ||
+    result.name !== name ||
     result.subdomain?.enabled !== true
   )
     throw new Error();
   const url = result.subdomain.url;
   const host = new URL(url).hostname;
   if (
-    !host.startsWith(`${worker}.`) ||
+    !host.startsWith(`${name}.`) ||
     (url !== `https://${host}` && url !== `https://${host}/`)
   )
     throw new Error();

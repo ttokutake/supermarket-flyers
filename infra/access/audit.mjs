@@ -4,7 +4,7 @@ import {
   workerPreserveDraft,
 } from "./application-payload.mjs";
 import { checked } from "./preserve.mjs";
-import { lookup, policyWorkers, verified } from "./worker.mjs";
+import { verified } from "./worker.mjs";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const hostname =
@@ -34,7 +34,7 @@ function target(app, e, env) {
   );
 }
 
-function unrelated(app, e, account, workerIds, peerHosts) {
+function unrelated(app, e, account, workerIds) {
   if (
     app.type !== "self_hosted" ||
     !Array.isArray(app.destinations) ||
@@ -71,8 +71,7 @@ function unrelated(app, e, account, workerIds, peerHosts) {
   const separate = (uri) =>
     typeof uri === "string" &&
     hostname.test(uri.split("/")[0]) &&
-    uri.split("/")[0] !== e.hostname &&
-    !peerHosts.has(uri.split("/")[0]);
+    uri.split("/")[0] !== e.hostname;
   return (
     app.destinations.every((d) => d?.type === "public" && separate(d.uri)) &&
     (app.domain === undefined || separate(app.domain)) &&
@@ -185,88 +184,33 @@ export async function audit(env, input, request, progress = {}) {
       new Set(apps.map((a) => a.id.toLowerCase())).size === apps.length,
   );
 
-  progress.stage = "PEER_WORKER";
-  const peers = [];
-  const peerHosts = new Set();
-  const workerIds = new Set([input.worker_id]);
-  const [local, ...names] = policyWorkers;
-  checked(input.hostname.startsWith(`${local}.`));
-  for (const name of names) {
-    const peer = await lookup(env, request, name);
-    checked(
-      peer.host === name + input.hostname.slice(local.length) &&
-        !workerIds.has(peer.tag),
-    );
-    workerIds.add(peer.tag);
-    peerHosts.add(peer.host);
-    peers.push(peer);
-  }
   progress.stage = "WORKER_BINDING";
-  // Bind both names to live IDs before trusting either Access projection.
-  function findWorker(workerId) {
-    const listed = one(
-      apps.filter((a) =>
-        a.destinations?.some?.(
-          (d) => d?.type === "worker" && d.worker_id === workerId,
-        ),
+  const workerIds = new Set([input.worker_id]);
+  const listed = one(
+    apps.filter((a) =>
+      a.destinations?.some?.(
+        (d) => d?.type === "worker" && d.worker_id === input.worker_id,
       ),
-    );
-    checked(listed);
-    return listed;
-  }
-  const listed = findWorker(input.worker_id);
-  for (const peer of peers) peer.summary = findWorker(peer.tag);
+    ),
+  );
+  checked(listed);
   const policyId = one(listed.policies)?.id;
   const googleIdp = one(listed.allowed_idps);
-  const ids = new Set([listed.id, ...peers.map((peer) => peer.summary.id)]);
   checked(
-    ids.size === policyWorkers.length &&
-      text(googleIdp, uuid) &&
+    text(googleIdp, uuid) &&
       input.confirmGoogleIdp(googleIdp) &&
       text(policyId, uuid) &&
       apps.every(
         (a) =>
-          ids.has(a.id) ||
+          a.id === listed.id ||
           unrelated(
             a,
             { hostname: input.hostname, policy_id: policyId },
             account,
             workerIds,
-            peerHosts,
           ),
       ),
   );
-
-  async function binding(summary, workerId, host, proof, policy) {
-    progress.stage =
-      workerId === input.worker_id ? "APP_DETAILS" : "PEER_DETAILS";
-    const expected = {
-      hostname: host,
-      path: input.path,
-      worker_id: workerId,
-      precedence: input.precedence,
-      auto_redirect: input.auto_redirect,
-      google_idp_id: googleIdp,
-      app_name: summary.name,
-      application_id: summary.id,
-      policy_id: policyId,
-      session_duration: summary.session_duration,
-    };
-    const context = { ...env, WORKER_PROOF: proof };
-    checked(
-      text(summary.name, /^\S.{0,254}$/) &&
-        text(summary.session_duration, /^(?:\d+(?:ms|s|m|h))+$/) &&
-        one(summary.policies)?.id === policyId &&
-        verified(context, expected) &&
-        target(summary, expected, context),
-    );
-    const { result: app } = await get(`apps/${summary.id}`);
-    checkBinding(summary, policy, expected, context);
-    checkBinding(app, policy, expected, context);
-    const body = workerPreserveDraft(summary, app, expected, account, policy);
-    checked(body);
-    return { app, expected, body };
-  }
 
   progress.stage = "POLICY_READ";
   const { result: policy } = await get(`policies/${policyId}`);
@@ -276,7 +220,7 @@ export async function audit(env, input, request, progress = {}) {
       text(policy.name, /^\S.{0,254}$/) &&
       policy.decision === "allow" &&
       policy.reusable === true &&
-      policy.app_count === ids.size &&
+      policy.app_count === 1 &&
       input.acceptedIncludes(policy.include) &&
       equal(policy.require, [{ login_method: { id: googleIdp } }]) &&
       equal(policy.exclude, []),
@@ -289,36 +233,36 @@ export async function audit(env, input, request, progress = {}) {
   checked(
     Object.getPrototypeOf(page) === Object.prototype &&
       equal(usage.cross_account, []) &&
-      Array.isArray(usage.apps) &&
-      usage.apps.length === ids.size &&
-      equal(new Set(usage.apps.map((a) => a.id)), ids) &&
+      one(usage.apps)?.id === listed.id &&
       (page.page === undefined || page.page === 1) &&
-      (page.count === undefined || page.count === ids.size) &&
-      (page.total_count === undefined || page.total_count === ids.size) &&
+      (page.count === undefined || page.count === 1) &&
+      (page.total_count === undefined || page.total_count === 1) &&
       (page.total_pages === undefined || page.total_pages === 1) &&
       (page.per_page === undefined || page.per_page === 50),
   );
-  const {
-    app,
-    expected,
-    body: appBody,
-  } = await binding(
-    listed,
-    input.worker_id,
-    input.hostname,
-    env.WORKER_PROOF,
-    policy,
+  progress.stage = "APP_DETAILS";
+  const expected = {
+    hostname: input.hostname,
+    path: input.path,
+    worker_id: input.worker_id,
+    precedence: input.precedence,
+    auto_redirect: input.auto_redirect,
+    google_idp_id: googleIdp,
+    app_name: listed.name,
+    application_id: listed.id,
+    policy_id: policyId,
+    session_duration: listed.session_duration,
+  };
+  checked(
+    text(listed.name, /^\S.{0,254}$/) &&
+      text(listed.session_duration, /^(?:\d+(?:ms|s|m|h))+$/) &&
+      verified(env, expected) &&
+      target(listed, expected, env),
   );
-  const bindings = [];
-  for (const peer of peers) {
-    const other = await binding(
-      peer.summary,
-      peer.tag,
-      peer.host,
-      peer.proof,
-      policy,
-    );
-    bindings.push({ id: peer.summary.id, body: other.body, host: peer.host });
-  }
-  return { policy, expected, listed, app, appBody, peer: bindings };
+  const { result: app } = await get(`apps/${listed.id}`);
+  checkBinding(listed, policy, expected, env);
+  checkBinding(app, policy, expected, env);
+  const appBody = workerPreserveDraft(listed, app, expected, account, policy);
+  checked(appBody);
+  return { policy, expected, listed, app, appBody };
 }
