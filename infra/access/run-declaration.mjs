@@ -25,10 +25,20 @@ const assert = (condition) => {
 export function parseDeclaration(text) {
   assert(text.length <= 1024);
   const parsed = JSON.parse(text);
-  const raw = `${JSON.stringify(parsed, null, 2)}\n`;
+  const { google_idp_selector: selector, ...desired } = parsed;
+  assert(hex(selector, 64));
+  const raw = `${JSON.stringify(desired, null, 2)}\n`;
   accessDeclaration(raw);
-  assert(raw === text.replaceAll("\r\n", "\n"));
-  return { raw };
+  assert(
+    `${JSON.stringify(parsed, null, 2)}\n` === text.replaceAll("\r\n", "\n"),
+  );
+  return { raw, selector };
+}
+
+// On the first push only the pin was added. Never combine migration and changes.
+export function previousDeclaration(text, head) {
+  if (text.replaceAll("\r\n", "\n") === head.raw) return head;
+  return parseDeclaration(text);
 }
 
 function pushPair() {
@@ -42,7 +52,10 @@ function pushPair() {
   const prior = git("ls-tree", env.ACCESS_BEFORE_SHA, "--", path).trim();
   return {
     before: prior
-      ? parseDeclaration(git("show", `${env.ACCESS_BEFORE_SHA}:${path}`))
+      ? previousDeclaration(
+          git("show", `${env.ACCESS_BEFORE_SHA}:${path}`),
+          head,
+        )
       : head,
     head,
   };
@@ -86,10 +99,11 @@ async function main() {
     patch = pushPair();
   }
   const { before, head } = patch;
-  assert(hex(env.ACCESS_GOOGLE_IDP_SELECTOR, 64));
+  assert(before.selector === head.selector);
   const cf = {
     ...env,
     GITHUB_BEFORE: env.ACCESS_BEFORE_SHA,
+    ACCESS_GOOGLE_IDP_SELECTOR: head.selector,
   };
   if (mode === "pr" || mode === "plan") {
     const result = await planAccess(cf, before.raw, head.raw);

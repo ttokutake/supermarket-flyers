@@ -111,12 +111,10 @@ function hash(value) {
     .digest("hex");
 }
 
-// Runtime fingerprints are short-lived handoff/verification only. The desired
-// values and allowed changes remain in reviewed Git, not in a hidden baseline.
-// Pins which previously verified Google integration to use, not desired settings.
+// Pin the shared Google IdP with the same selector domain as basketball-news.
 export function googleSelector(account, googleIdp) {
   return hash([
-    "supermarket-flyers/access/google-selector/v1",
+    "basketball-news/access/google-selector/v1",
     account,
     googleIdp,
   ]);
