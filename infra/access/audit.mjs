@@ -1,7 +1,10 @@
 import { isDeepStrictEqual as equal } from "node:util";
-import { knownWorkerShape } from "./application-payload.mjs";
+import {
+  knownWorkerShape,
+  workerPreserveDraft,
+} from "./application-payload.mjs";
 import { checked } from "./preserve.mjs";
-import { verified } from "./worker.mjs";
+import { lookup, policyWorkers, verified } from "./worker.mjs";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const hostname =
@@ -31,7 +34,7 @@ function target(app, e, env) {
   );
 }
 
-function unrelated(app, e, account, workerIds) {
+function unrelated(app, e, account, workerIds, peerHosts) {
   if (
     app.type !== "self_hosted" ||
     !Array.isArray(app.destinations) ||
@@ -68,7 +71,8 @@ function unrelated(app, e, account, workerIds) {
   const separate = (uri) =>
     typeof uri === "string" &&
     hostname.test(uri.split("/")[0]) &&
-    uri.split("/")[0] !== e.hostname;
+    uri.split("/")[0] !== e.hostname &&
+    !peerHosts.has(uri.split("/")[0]);
   return (
     app.destinations.every((d) => d?.type === "public" && separate(d.uri)) &&
     (app.domain === undefined || separate(app.domain)) &&
@@ -148,10 +152,12 @@ export async function audit(env, input, request, progress = {}) {
     return body;
   }
   progress.stage = "LIST_READ";
-  const page = (n) => get(`apps?page=${n}&per_page=50`);
-  const { result: apps, result_info: info = {} } = await page(1);
+  const getPage = (n) => get(`apps?page=${n}&per_page=50`);
+  const { result: apps, result_info: info = {} } = await getPage(1);
   progress.stage = "LIST_RESPONSE";
-  checked(Array.isArray(apps) && apps.length > 0 && apps.length <= 50);
+  checked(Array.isArray(apps) && apps.length <= 50);
+  progress.stage = "LIST_EMPTY";
+  checked(apps.length > 0);
   function validPage(meta, number, count) {
     return (
       meta &&
@@ -171,7 +177,7 @@ export async function audit(env, input, request, progress = {}) {
   if (info.total_count === undefined) {
     progress.stage = "LIST_NEXT_READ";
     checked(apps.length < 50);
-    const { result: next, result_info: meta = {} } = await page(2);
+    const { result: next, result_info: meta = {} } = await getPage(2);
     progress.stage = "LIST_NEXT_CONTENT";
     checked(Array.isArray(next) && next.length === 0);
     progress.stage = "LIST_NEXT_METADATA";
@@ -183,77 +189,140 @@ export async function audit(env, input, request, progress = {}) {
       new Set(apps.map((a) => a.id.toLowerCase())).size === apps.length,
   );
 
-  // Discover identifiers only within the verified Worker binding.
+  progress.stage = "PEER_WORKER";
+  const peers = [];
+  const peerHosts = new Set();
+  const workerIds = new Set([input.worker_id]);
+  const [local, ...names] = policyWorkers;
+  checked(input.hostname.startsWith(`${local}.`));
+  for (const name of names) {
+    const peer = await lookup(env, request, name);
+    checked(
+      peer.host === name + input.hostname.slice(local.length) &&
+        !workerIds.has(peer.tag),
+    );
+    workerIds.add(peer.tag);
+    peerHosts.add(peer.host);
+    peers.push(peer);
+  }
   progress.stage = "WORKER_BINDING";
-  const listed = one(
-    apps.filter((a) =>
-      a.destinations?.some?.(
-        (d) => d?.type === "worker" && d.worker_id === input.worker_id,
+  // Bind both names to live IDs before trusting either Access projection.
+  function findWorker(workerId) {
+    const listed = one(
+      apps.filter((a) =>
+        a.destinations?.some?.(
+          (d) => d?.type === "worker" && d.worker_id === workerId,
+        ),
       ),
-    ),
-  );
-  checked(listed);
-  const expected = {
-    hostname: input.hostname,
-    path: input.path,
-    worker_id: input.worker_id,
-    precedence: input.precedence,
-    auto_redirect: input.auto_redirect,
-    google_idp_id: one(listed.allowed_idps),
-    app_name: listed.name,
-    application_id: listed.id,
-    policy_id: one(listed.policies)?.id,
-    session_duration: listed.session_duration,
-  };
-  progress.stage = "GOOGLE_IDP";
-  const workerIds = new Set([expected.worker_id]);
+    );
+    checked(listed);
+    return listed;
+  }
+  const listed = findWorker(input.worker_id);
+  for (const peer of peers) peer.summary = findWorker(peer.tag);
+  const policyId = one(listed.policies)?.id;
+  const googleIdp = one(listed.allowed_idps);
+  const ids = new Set([listed.id, ...peers.map((peer) => peer.summary.id)]);
   checked(
-    text(expected.google_idp_id, uuid) &&
-      input.confirmGoogleIdp(expected.google_idp_id),
+    ids.size === policyWorkers.length &&
+      text(googleIdp, uuid) &&
+      input.confirmGoogleIdp(googleIdp) &&
+      text(policyId, uuid) &&
+      apps.every(
+        (a) =>
+          ids.has(a.id) ||
+          unrelated(
+            a,
+            { hostname: input.hostname, policy_id: policyId },
+            account,
+            workerIds,
+            peerHosts,
+          ),
+      ),
   );
-  progress.stage = "APP_SUMMARY";
-  checked(
-    text(expected.policy_id, uuid) &&
-      text(expected.app_name, /^\S.{0,254}$/) &&
-      text(expected.session_duration, /^(?:\d+(?:ms|s|m|h))+$/) &&
-      target(listed, expected, env),
-  );
-  progress.stage = "OTHER_APPS";
-  checked(
-    apps.every(
-      (a) =>
-        a.id === expected.application_id ||
-        unrelated(a, expected, account, workerIds),
-    ),
-  );
-  progress.stage = "APP_READ";
-  const { result: app } = await get(`apps/${expected.application_id}`);
-  progress.stage = "APP_DETAILS";
-  checked(
-    app.id === expected.application_id &&
-      one(app.policies)?.id === expected.policy_id &&
-      target(app, expected, env),
-  );
+
+  async function binding(summary, workerId, host, proof, policy) {
+    progress.stage =
+      workerId === input.worker_id ? "APP_DETAILS" : "PEER_DETAILS";
+    const expected = {
+      hostname: host,
+      path: input.path,
+      worker_id: workerId,
+      precedence: input.precedence,
+      auto_redirect: input.auto_redirect,
+      google_idp_id: googleIdp,
+      app_name: summary.name,
+      application_id: summary.id,
+      policy_id: policyId,
+      session_duration: summary.session_duration,
+    };
+    const context = { ...env, WORKER_PROOF: proof };
+    checked(
+      text(summary.name, /^\S.{0,254}$/) &&
+        text(summary.session_duration, /^(?:\d+(?:ms|s|m|h))+$/) &&
+        one(summary.policies)?.id === policyId &&
+        verified(context, expected) &&
+        target(summary, expected, context),
+    );
+    const { result: app } = await get(`apps/${summary.id}`);
+    checkBinding(summary, policy, expected, context);
+    checkBinding(app, policy, expected, context);
+    const body = workerPreserveDraft(summary, app, expected, account, policy);
+    checked(body);
+    return { app, expected, body };
+  }
+
   progress.stage = "POLICY_READ";
-  const { result: policy } = await get(`policies/${expected.policy_id}`);
-  progress.stage = "POLICY_SCOPE";
+  const { result: policy } = await get(`policies/${policyId}`);
+  progress.stage = "POLICY_RULES";
   checked(
-    policy.id === expected.policy_id &&
+    policy.id === policyId &&
       text(policy.name, /^\S.{0,254}$/) &&
       policy.decision === "allow" &&
       policy.reusable === true &&
-      policy.app_count === 1,
-  );
-  progress.stage = "POLICY_RULES";
-  checked(
-    input.acceptedIncludes(policy.include) &&
-      equal(policy.require, [
-        { login_method: { id: expected.google_idp_id } },
-      ]) &&
+      policy.app_count === ids.size &&
+      input.acceptedIncludes(policy.include) &&
+      equal(policy.require, [{ login_method: { id: googleIdp } }]) &&
       equal(policy.exclude, []),
   );
-  progress.stage = "POLICY_BINDING";
-  checkBinding(app, policy, expected, env);
-  checkBinding(listed, policy, expected, env);
-  return { policy, expected, listed, app };
+  progress.stage = "POLICY_USAGE_READ";
+  const { result: usage, result_info: page = {} } = await get(
+    `policies/${policyId}/usage?page=1&per_page=50`,
+  );
+  progress.stage = "POLICY_USAGE";
+  checked(
+    Object.getPrototypeOf(page) === Object.prototype &&
+      equal(usage.cross_account, []) &&
+      Array.isArray(usage.apps) &&
+      usage.apps.length === ids.size &&
+      equal(new Set(usage.apps.map((a) => a.id)), ids) &&
+      (page.page === undefined || page.page === 1) &&
+      (page.count === undefined || page.count === ids.size) &&
+      (page.total_count === undefined || page.total_count === ids.size) &&
+      (page.total_pages === undefined || page.total_pages === 1) &&
+      (page.per_page === undefined || page.per_page === 50),
+  );
+  const {
+    app,
+    expected,
+    body: appBody,
+  } = await binding(
+    listed,
+    input.worker_id,
+    input.hostname,
+    env.WORKER_PROOF,
+    policy,
+  );
+  const bindings = [];
+  for (const peer of peers) {
+    const other = await binding(
+      peer.summary,
+      peer.tag,
+      peer.host,
+      peer.proof,
+      policy,
+    );
+    bindings.push({ id: peer.summary.id, body: other.body, host: peer.host });
+  }
+  return { policy, expected, listed, app, appBody, peer: bindings };
 }

@@ -1,6 +1,8 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import { documentedConnectionRules, seconds } from "./preserve.mjs";
 
+import { policyWorkers } from "./worker.mjs";
+
 // Only documented self-hosted request fields with a scalar/array shape we
 // can preserve. Do not guess whether an unknown response field is writable.
 const booleans = new Set([
@@ -215,7 +217,7 @@ export function workerPreserveDraft(
     seconds(app.session_duration) === null ||
     policy?.id !== expected.policy_id ||
     policy.reusable !== true ||
-    policy.app_count !== 1 ||
+    policy.app_count !== policyWorkers.length ||
     policy.decision !== "allow"
   ) {
     report("WORKER_PRECONDITION_FAILED");
