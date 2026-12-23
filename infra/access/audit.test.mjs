@@ -10,20 +10,37 @@ import {
   stageAccess,
   threeWay,
 } from "./reconcile.mjs";
-import { parseDeclaration } from "./run-declaration.mjs";
+import { parseDeclaration, previousDeclaration } from "./run-declaration.mjs";
 import { lookup, verified } from "./worker.mjs";
 
 const id = (n) => `00000000-0000-4000-8000-00000000000${n}`;
 
 test("CI validates the checked-in Access declaration with the workflow parser", () => {
   const raw = readFileSync(new URL("./access.json", import.meta.url), "utf8");
-  assert.doesNotThrow(() => parseDeclaration(raw));
+  const head = parseDeclaration(raw);
   const declared = JSON.parse(raw);
+  assert.equal(head.selector, declared.google_idp_selector);
+  assert.equal(
+    Object.hasOwn(JSON.parse(head.raw), "google_idp_selector"),
+    false,
+  );
+  assert.deepEqual(previousDeclaration(head.raw, head), head);
+  assert.deepEqual(previousDeclaration(raw, head), head);
+  assert.throws(() =>
+    previousDeclaration(
+      head.raw.replace(
+        /"app_hours": \d+/,
+        declared.app_hours === 24 ? '"app_hours": 48' : '"app_hours": 24',
+      ),
+      head,
+    ),
+  );
   const duplicateVersion = `{\n  "version": 1,${raw.slice(1)}`;
   assert.deepEqual(JSON.parse(duplicateVersion), declared);
   const edited = (patch) =>
     `${JSON.stringify({ ...declared, ...patch }, null, 2)}\n`;
   for (const text of [
+    head.raw,
     JSON.stringify(declared),
     duplicateVersion,
     edited({ google_idp_selector: "invalid" }),
@@ -33,6 +50,14 @@ test("CI validates the checked-in Access declaration with the workflow parser", 
   ])
     assert.throws(() => parseDeclaration(text));
 });
+
+test("Google selector matches the basketball-news fixture for the same account and IdP", () => {
+  assert.equal(
+    googleSelector("a".repeat(32), id(3)),
+    "64152f691957b11a1909ab6b382eb5264441023ed0c85255e8bec23281d24a39",
+  );
+});
+
 const runContext = {
   GITHUB_RUN_ID: "123",
   GITHUB_RUN_ATTEMPT: "1",
@@ -249,6 +274,128 @@ function reconcileFixture() {
   };
   const raw = (d) => `${JSON.stringify(d, null, 2)}\n`;
   return { ...f, requests, request, baseline, raw };
+}
+
+test("failed reads only report a fixed stage, with no response data", async () => {
+  for (const [stage, status] of [
+    ["LIST_READ_DENIED", 403],
+    ["LIST_READ", 500],
+    ["OTHER_APPS", 200],
+  ]) {
+    const f = reconcileFixture();
+    const base = f.raw(f.baseline);
+    addPeer(f).destinations[0].worker_id = "invalid";
+    const reports = [];
+    const request = (url, opts) =>
+      status !== 200 && url.includes("/access/apps?")
+        ? {
+            status,
+            statusText: "private",
+            json: () => {
+              throw Error("private");
+            },
+          }
+        : f.request(url, opts);
+    const plan = await planAccess(f.env, base, base, request, (label) =>
+      reports.push(label),
+    );
+    assert.deepEqual(plan, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
+    assert.deepEqual(reports, [stage]);
+    assert.ok(f.requests.every(([, method]) => method === "GET"));
+  }
+});
+
+function addPeer(f) {
+  const peer = {
+    ...f.app,
+    id: id(5),
+    destinations: [{ type: "worker", worker_id: "c".repeat(32) }],
+    policies: [{ id: id(6), precedence: 1 }],
+  };
+  f.apps.push(peer);
+  f.info.count = f.info.total_count = f.apps.length;
+  return peer;
+}
+
+test("a separate Worker-only app leaves the verified target unchanged", async () => {
+  const f = reconcileFixture();
+  const base = f.raw(f.baseline);
+  const before = await planAccess(f.env, base, base, f.request);
+  assert.deepEqual(before, { status: "MATCH: DECLARED", field: null });
+  const calls = f.requests.splice(0);
+  addPeer(f);
+  assert.deepEqual(await planAccess(f.env, base, base, f.request), before);
+  assert.deepEqual(f.requests, calls);
+  assert.ok(f.requests.every(([, method]) => method === "GET"));
+});
+
+for (const [name, mutate] of Object.entries({
+  "same Worker": (p) => {
+    p.destinations[0].worker_id = metadata.id;
+  },
+  "invalid ID": (p) => {
+    p.destinations[0].worker_id = "other";
+  },
+  "account-wide": (p) => {
+    p.destinations = [{ type: "all_workers" }];
+  },
+  "unknown field": (p) => {
+    p.destinations[0].extra = true;
+  },
+  "unknown route": (p) => {
+    p.routes = ["*"];
+  },
+  "same host": (p, f) => {
+    p.domain = f.expected.hostname;
+  },
+  "same path": (p, f) => {
+    p.destinations[0].uri = `${f.expected.hostname}/admin`;
+  },
+  wildcard: (p) => {
+    p.self_hosted_domains = ["*.workers.dev"];
+  },
+  mixed: (p) => {
+    p.destinations.push({ type: "public", uri: "other.example.org" });
+  },
+  "duplicate peer": (_, f) => {
+    const other = addPeer(f);
+    other.id = id(7);
+    other.policies = [{ id: id(8) }];
+  },
+  "unknown policy field": (p) => {
+    p.policies[0].unknown = true;
+  },
+  "shared peer count": (p) => {
+    p.policies[0].app_count = 2;
+  },
+  "conflicting policy alias": (p, f) => {
+    p.policies[0].uid = f.expected.policy_id;
+  },
+  "shared policy": (p, f) => {
+    p.policies = f.app.policies;
+  },
+  "no policy": (p) => {
+    p.policies = [];
+  },
+  "foreign account": (p) => {
+    p.policies[0].account_id = "d".repeat(32);
+  },
+  "shared target count": (_, f) => {
+    f.policy.app_count = 2;
+  },
+  "different login": (_, f) => {
+    f.policy.require = [];
+  },
+})) {
+  test(`stop on ambiguous Worker inventory: ${name}`, async () => {
+    const f = reconcileFixture();
+    mutate(addPeer(f), f);
+    const base = f.raw(f.baseline);
+    const change = f.raw({ ...f.baseline, app_hours: 23 });
+    const plan = await planAccess(f.env, base, change, f.request);
+    assert.deepEqual(plan, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
+    assert.ok(f.requests.every(([, method]) => method === "GET"));
+  });
 }
 
 for (const [name, mutate] of Object.entries({

@@ -47,14 +47,52 @@ export function pushBaseline(env, cwd) {
   return previous;
 }
 
-export function validDeclaration(config) {
+const unknown = (reason) => ({
+  code: 2,
+  message: `indeterminate: ${reason}`,
+});
+const httpError = (status) =>
+  unknown(
+    Number.isInteger(status) && status >= 100 && status <= 599
+      ? `HTTP ${status}`
+      : "invalid response",
+  );
+const previewFields = { ...fields, previews_enabled: "boolean" };
+
+async function readPreviews(request, account, token, tag) {
+  const response = await request(
+    `https://api.cloudflare.com/client/v4/accounts/${account}/builds/workers/${tag}`,
+    {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    },
+  );
+  if (response.status !== 200) return httpError(response.status);
+  const { success, errors, result } = await response.json();
+  const repo = result?.git_repository;
+  if (
+    success !== true ||
+    (errors !== undefined && (!Array.isArray(errors) || errors.length)) ||
+    typeof result?.previews_enabled !== "boolean" ||
+    (result.script_tag !== undefined && result.script_tag !== tag) ||
+    repo?.provider_type !== "github" ||
+    repo.deleted_on != null ||
+    `${repo.provider_account_name}/${repo.repo_name}` !== declaration.repository
+  )
+    return unknown("invalid Worker preview settings or repository");
+  return result.previews_enabled;
+}
+
+export function validDeclaration(config, schema = fields) {
   return (
     config?.repository === "ttokutake/supermarket-flyers" &&
     Object.keys(config).length === 2 &&
     (config.expected === null ||
       (!!config.expected &&
-        Object.keys(config.expected).length === Object.keys(fields).length &&
-        Object.entries(fields).every(([key, type]) =>
+        Object.keys(config.expected).length === Object.keys(schema).length &&
+        Object.entries(schema).every(([key, type]) =>
           valid(config.expected[key], type),
         )))
   );
@@ -68,23 +106,24 @@ export async function check(
   config = declaration,
   proposal,
 ) {
-  const unknown = (reason) => ({
-    code: 2,
-    message: `indeterminate: ${reason}`,
-  });
   if (!validDeclaration(config) || !config.expected)
     return unknown("missing or invalid declaration");
+  const enrolling =
+    proposal !== undefined &&
+    validDeclaration(proposal, previewFields) &&
+    proposal.expected?.previews_enabled === false;
   if (
     proposal !== undefined &&
-    (apply || !validDeclaration(proposal) || !proposal.expected)
+    (apply ||
+      !proposal?.expected ||
+      (enrolling
+        ? !isDeepStrictEqual(proposal.expected, {
+            ...config.expected,
+            previews_enabled: false,
+          })
+        : !validDeclaration(proposal)))
   )
     return unknown("invalid proposal");
-  const httpError = (status) =>
-    unknown(
-      Number.isInteger(status) && status >= 100 && status <= 599
-        ? `HTTP ${status}`
-        : "invalid response",
-    );
   const {
     CLOUDFLARE_ACCOUNT_ID: account,
     CLOUDFLARE_WORKER_TAG: tag,
@@ -153,6 +192,17 @@ export async function check(
           return unknown("unexpected drift");
         drift.push(field);
       }
+    }
+    if (enrolling) {
+      if (drift.length)
+        return unknown("initial registration must match live settings");
+      const enabled = await readPreviews(request, account, token, tag);
+      if (typeof enabled !== "boolean") return enabled;
+      if (enabled) return unknown("preview builds are still enabled");
+      return {
+        code: 0,
+        message: "live/main: match; live/PR: match; previews_enabled=false",
+      };
     }
     if (apply && drift.length) {
       const id = matches[0].trigger_uuid;
