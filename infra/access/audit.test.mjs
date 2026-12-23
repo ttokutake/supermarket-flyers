@@ -1162,3 +1162,41 @@ test("Both addition and removal reject ambiguous, malformed or missing alias reg
   }
   assert.equal(f.requests.length, 0);
 });
+
+test("Flat email list matches exactly the declared members without a separate owner secret", async () => {
+  const f = reconcileFixture();
+  const declared = f.raw({
+    ...f.baseline,
+    admission: "google-email-allowlist",
+    email_aliases: ["owner", "partner"],
+  });
+  const owner = f.env.ACCESS_OWNER_EMAIL;
+  const partner = "partner@example.test";
+  delete f.env.ACCESS_OWNER_EMAIL;
+  f.policy.include.push({ email: { email: partner } });
+  const plan = (addresses) => {
+    f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify(addresses);
+    return planAccess(f.env, declared, declared, f.request);
+  };
+  for (const invalid of [
+    [owner],
+    [owner, partner, "extra@example.test"],
+    [owner, owner.toUpperCase()],
+    [owner, "*@example.test"],
+    [owner, ["partner", partner]],
+  ]) {
+    assert.match((await plan(invalid)).status, /^STOP:/);
+  }
+  assert.equal(f.requests.length, 0);
+  assert.match((await plan([owner, "other@example.test"])).status, /^STOP:/);
+  for (const list of [
+    [owner, partner],
+    [partner, owner],
+  ]) {
+    assert.deepEqual(await plan(list), {
+      status: "MATCH: DECLARED",
+      field: null,
+    });
+  }
+  assert.ok(f.requests.every(([, method]) => method === "GET"));
+});

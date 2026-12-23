@@ -125,11 +125,7 @@ export async function audit(env, input, request, progress = {}) {
       input.precedence >= 0 &&
       verified(env, input) &&
       text(account, /^[a-f0-9]{32}$/) &&
-      text(token, /^\S+$/) &&
-      text(
-        env.ACCESS_OWNER_EMAIL,
-        /^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/,
-      ),
+      text(token, /^\S+$/),
   );
   async function get(path) {
     const response = await request(

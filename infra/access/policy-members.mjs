@@ -15,15 +15,25 @@ export function validMembers(names) {
   );
 }
 
-export function policyMembers(env, base, desired) {
+function registrations(env, base, desired) {
   const aliases = [...base.email_aliases, ...desired.email_aliases];
-  // Pairs preserve duplicate aliases for validation. A JSON object would
-  // silently keep only the last value for a repeated key.
+  // Accept the previous registration until the repository secret is migrated.
   const entries = aliases.some((name) => name !== "owner")
     ? JSON.parse(env.ACCESS_ALLOWED_EMAILS_JSON)
     : [];
-  checked(Array.isArray(entries) && entries.length <= 7);
+  checked(Array.isArray(entries));
+  if (entries.some((entry) => typeof entry === "string")) {
+    const names = ["owner", ...new Set(aliases.filter((n) => n !== "owner"))];
+    checked(entries.length === names.length);
+    return names.map((name, i) => [name, entries[i]]);
+  }
+  checked(entries.length <= 7);
   entries.push(["owner", env.ACCESS_OWNER_EMAIL]);
+  return entries;
+}
+
+export function policyMembers(env, base, desired) {
+  const entries = registrations(env, base, desired);
   const byName = new Map();
   const byEmail = new Map();
   const seen = new Set();
@@ -44,6 +54,7 @@ export function policyMembers(env, base, desired) {
     byName.set(name, address);
     byEmail.set(address, name);
   }
+  const aliases = [...base.email_aliases, ...desired.email_aliases];
   checked(aliases.every((name) => byName.has(name)));
   return {
     read(rules) {
