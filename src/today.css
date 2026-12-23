@@ -100,6 +100,7 @@
   background: white;
 }
 #view section {
+  touch-action: pan-x pan-y;
   overflow: auto;
   max-height: calc(var(--height) - 50px);
   overscroll-behavior: contain;
