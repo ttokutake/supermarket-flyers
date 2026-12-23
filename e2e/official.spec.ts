@@ -286,6 +286,32 @@ test("メタデータの取得先は固定", async ({ request, baseURL }) => {
   }
 });
 
+test("コルソの取得失敗とアプリの拒否を区別し、公式の新着を案内する", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [code, reason] of [
+    ["shop-403", "店舗ページを取得できませんでした（403）"],
+    ["news-503", "チラシ記事を取得できませんでした（503）"],
+    ["ended", "コルソでこのチラシの公開が終了しました。"],
+    ["", "アプリからのリクエストが拒否されました（403）"],
+  ]) {
+    await page.route(
+      "**/listing/fuji",
+      (route) =>
+        route.fulfill({
+          status: code ? 503 : 403,
+          headers: code ? { "X-Flyer-Error": code } : {},
+        }),
+      { times: 1 },
+    );
+    if (page.url().endsWith("/#fuji")) await page.locator("#refresh").click();
+    else await page.goto("/#fuji");
+    await expect(page.locator("#reason")).toContainText(reason);
+    await expect(page.locator("#go")).toHaveAttribute("href", sources.fuji);
+  }
+});
+
 test("公式PDFを取得できない時は同じ号を直接開ける", async ({
   page,
   request,
@@ -300,6 +326,7 @@ test("公式PDFを取得できない時は同じ号を直接開ける", async ({
     r.fulfill({
       status: 503,
       headers: {
+        "X-Flyer-Error": "pdf-403",
         "X-Flyer-Source": url,
         "X-Flyer-Period": encodeURIComponent("1/1〜1/2"),
       },
@@ -308,6 +335,9 @@ test("公式PDFを取得できない時は同じ号を直接開ける", async ({
   await page.goto("/#fuji");
   await expect(page.locator("#go")).toBeVisible();
   await expect(page.locator("#go")).toHaveAttribute("href", url);
+  await expect(page.locator("#reason")).toContainText(
+    "公式PDFを取得できませんでした（403）",
+  );
   await expect(page.locator("#view canvas")).toHaveCount(0);
 });
 

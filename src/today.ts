@@ -280,8 +280,23 @@ async function show(index: number, refresh = false) {
           });
     if (signal.aborted) return;
     if (id === "fuji") {
+      const problem = response.headers.get("X-Flyer-Error") ?? "";
       const pdf = response.headers.get("x-flyer-source");
-      if (!pdf || !corsoPdf.test(pdf)) throw Error();
+      if (!pdf || !corsoPdf.test(pdf)) {
+        forgetFuji();
+        if (problem === "ended")
+          return alternative(
+            "コルソでこのチラシの公開が終了しました。",
+            "コルソの新着を開く",
+          );
+        const failure = /^(shop|news)-(\d{3})$/.exec(problem);
+        const reason = failure
+          ? `${failure[1] === "shop" ? "店舗ページ" : "チラシ記事"}を取得できませんでした（${failure[2]}）。`
+          : response.status === 403
+            ? "アプリからのリクエストが拒否されました（403）。"
+            : "掲載中のチラシを確認できませんでした。";
+        return alternative(reason, "コルソの新着を開く");
+      }
       official.href = go.href = pdf;
       official.firstChild?.replaceWith(document.createTextNode("公式PDF"));
       origin.textContent = `${origins.fuji} ・ ${decodeURIComponent(response.headers.get("x-flyer-period") ?? "")}`;
@@ -295,7 +310,13 @@ async function show(index: number, refresh = false) {
         if (!signal.aborted) pictures(pages, signal);
       } catch {
         if (!signal.aborted) {
-          alternative("紙面を表示できませんでした。", "公式PDFを開く");
+          const failure = /^pdf-(\d{3})$/.exec(problem);
+          alternative(
+            failure
+              ? `公式PDFを取得できませんでした（${failure[1]}）。`
+              : "紙面を表示できませんでした。",
+            "公式PDFを開く",
+          );
         }
       }
       return;

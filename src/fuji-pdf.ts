@@ -4,6 +4,32 @@ import { corsoPdf } from "./official.ts";
 
 const limit = 12 * 1024 * 1024;
 
+// Only the stage and HTTP status may reach the authenticated viewer.
+export class CorsoError extends Error {}
+
+export async function fetchCorso(
+  url: string,
+  signal: AbortSignal,
+  stage: "shop" | "news" | "pdf",
+) {
+  const response = await fetch(url, {
+    signal,
+    redirect: "manual",
+    credentials: "omit",
+    cache: "no-store",
+    headers: {
+      Accept: stage === "pdf" ? "application/pdf" : "text/html",
+      // Workers omit this by default and Corso rejects unidentified requests.
+      "User-Agent": "Supermarket-Flyers/1.0",
+    },
+  });
+  if (response.status !== 200 || response.redirected) {
+    await response.body?.cancel();
+    throw new CorsoError(`${stage}-${response.status}`);
+  }
+  return response;
+}
+
 // Only reuse public PDFs without explicit cache rules. Never extend on a hit.
 export function reuseUntil(headers: Headers, now: number) {
   if (
@@ -20,19 +46,11 @@ export function reuseUntil(headers: Headers, now: number) {
 export async function readPaper(url: string, signal: AbortSignal) {
   if (!corsoPdf.test(url) || new URL(url).href !== url)
     throw Error("Invalid paper");
-  const response = await fetch(url, {
-    signal,
-    redirect: "manual",
-    credentials: "omit",
-    cache: "no-store",
-    headers: { Accept: "application/pdf" },
-  });
+  const response = await fetchCorso(url, signal, "pdf");
   const reader = response.body?.getReader();
   if (!reader) throw Error("Empty response");
   try {
     if (
-      response.status !== 200 ||
-      response.redirected ||
       response.headers
         .get("content-type")
         ?.split(";")[0]
