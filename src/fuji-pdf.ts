@@ -19,8 +19,8 @@ export async function fetchCorso(
     cache: "no-store",
     headers: {
       Accept: stage === "pdf" ? "application/pdf" : "text/html",
-      // Workers omit this by default and Corso rejects unidentified requests.
       "User-Agent": "Supermarket-Flyers/1.0",
+      "Accept-Language": "ja",
     },
   });
   if (response.status !== 200 || response.redirected) {
