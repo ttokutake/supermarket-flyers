@@ -31,6 +31,8 @@ node --test infra/workers-builds/check-workers-builds.test.mjs infra/access/audi
 - 共有ポリシーの期限と許可メールは [バスケニュース](https://github.com/ttokutake/basketball-news/tree/main/infra/access) からだけ変更します。変更は両アプリに及びます。反映後にチラシの宣言を合わせて照合します。
 - チラシから更新できる Access 設定はチラシ自身のアプリ期限だけです。共有ポリシーへの書き込みが必要な差分では `SHARED_POLICY_OWNER` で停止します。
 
+PR の本番照合で `LIST_EMPTY` が出たら、対象アカウントと `Access: Apps Read` を確認します。`POLICY_READ_DENIED` または `POLICY_USAGE_READ_DENIED` が出たら `Access: Policies Read` を確認します。
+
 ## GitHub の登録先
 
 | 場所                                | 種別      | 名前                     |
