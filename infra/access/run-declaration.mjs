@@ -106,7 +106,9 @@ async function main() {
     ACCESS_GOOGLE_IDP_SELECTOR: head.selector,
   };
   if (mode === "pr" || mode === "plan") {
-    const result = await planAccess(cf, before.raw, head.raw);
+    const result = await planAccess(cf, before.raw, head.raw, fetch, (stage) =>
+      console.error(`Access check stopped at ${stage}`),
+    );
     if (result.status.startsWith("STOP:")) return result.status;
     if (mode === "plan") {
       assert(!result.reference || hex(result.reference, 64));

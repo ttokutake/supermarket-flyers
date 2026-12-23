@@ -1,4 +1,5 @@
 import { isDeepStrictEqual as equal } from "node:util";
+import { knownWorkerShape } from "./application-payload.mjs";
 import { checked } from "./preserve.mjs";
 import { verified } from "./worker.mjs";
 
@@ -30,8 +31,7 @@ function target(app, e, env) {
   );
 }
 
-function unrelated(app, e) {
-  // Unknown routes, wildcard matches and other Worker bindings need manual review.
+function unrelated(app, e, account, workerIds) {
   if (
     app.type !== "self_hosted" ||
     !Array.isArray(app.destinations) ||
@@ -43,6 +43,28 @@ function unrelated(app, e) {
     )
   )
     return false;
+  // Only an exact single-Worker binding is disjoint by ID alone.
+  const dest = one(app.destinations);
+  if (dest?.type === "worker") {
+    const id = dest.worker_id;
+    const link = one(app.policies);
+    if (
+      !text(id, /^[a-f0-9]{32}$/) ||
+      workerIds.has(id) ||
+      !equal(dest, { type: "worker", worker_id: id }) ||
+      Object.hasOwn(app, "domain") ||
+      Object.hasOwn(app, "self_hosted_domains") ||
+      (app.uid !== undefined && app.uid !== app.id) ||
+      !link ||
+      (link.uid !== undefined && link.uid !== link.id) ||
+      (link.account_id !== undefined && link.account_id !== account) ||
+      (link.app_count !== undefined && link.app_count !== 1) ||
+      !knownWorkerShape(app, link)
+    )
+      return false;
+    workerIds.add(id);
+    return true;
+  }
   const separate = (uri) =>
     typeof uri === "string" &&
     hostname.test(uri.split("/")[0]) &&
@@ -88,7 +110,7 @@ function checkBinding(app, policy, e, env) {
   );
 }
 
-export async function audit(env, input, request) {
+export async function audit(env, input, request, progress = {}) {
   const { ACCESS_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = env;
   checked(
     input.path === "/" &&
@@ -115,15 +137,21 @@ export async function audit(env, input, request) {
         headers: { Authorization: `Bearer ${token}` },
       },
     );
-    if (response.status !== 200) throw new Error();
+    if (response.status !== 200) {
+      if (response.status === 401 || response.status === 403)
+        progress.stage += "_DENIED";
+      throw new Error();
+    }
     const body = await response.json();
     if (body.success !== true || !equal(body.errors, []) || !body.result)
       throw new Error();
     return body;
   }
+  progress.stage = "LIST_READ";
   const { result: apps, result_info: info } = await get(
     "apps?page=1&per_page=50",
   );
+  progress.stage = "LIST_SHAPE";
   if (
     !Array.isArray(apps) ||
     info?.page !== 1 ||
@@ -139,6 +167,7 @@ export async function audit(env, input, request) {
     throw new Error();
 
   // Discover identifiers only within the verified Worker binding.
+  progress.stage = "WORKER_BINDING";
   const listed = one(
     apps.filter((a) =>
       a.destinations?.some?.(
@@ -159,36 +188,54 @@ export async function audit(env, input, request) {
     policy_id: one(listed.policies)?.id,
     session_duration: listed.session_duration,
   };
+  progress.stage = "GOOGLE_IDP";
+  const workerIds = new Set([expected.worker_id]);
   checked(
     text(expected.google_idp_id, uuid) &&
-      input.confirmGoogleIdp(expected.google_idp_id) &&
-      text(expected.policy_id, uuid) &&
+      input.confirmGoogleIdp(expected.google_idp_id),
+  );
+  progress.stage = "APP_SUMMARY";
+  checked(
+    text(expected.policy_id, uuid) &&
       text(expected.app_name, /^\S.{0,254}$/) &&
       text(expected.session_duration, /^(?:\d+(?:ms|s|m|h))+$/) &&
-      target(listed, expected, env) &&
-      apps.every(
-        (a) => a.id === expected.application_id || unrelated(a, expected),
-      ),
+      target(listed, expected, env),
   );
+  progress.stage = "OTHER_APPS";
+  checked(
+    apps.every(
+      (a) =>
+        a.id === expected.application_id ||
+        unrelated(a, expected, account, workerIds),
+    ),
+  );
+  progress.stage = "APP_READ";
   const { result: app } = await get(`apps/${expected.application_id}`);
+  progress.stage = "APP_DETAILS";
   checked(
     app.id === expected.application_id &&
       one(app.policies)?.id === expected.policy_id &&
       target(app, expected, env),
   );
+  progress.stage = "POLICY_READ";
   const { result: policy } = await get(`policies/${expected.policy_id}`);
+  progress.stage = "POLICY_SCOPE";
   checked(
     policy.id === expected.policy_id &&
       text(policy.name, /^\S.{0,254}$/) &&
       policy.decision === "allow" &&
       policy.reusable === true &&
-      policy.app_count === 1 &&
-      input.acceptedIncludes(policy.include) &&
+      policy.app_count === 1,
+  );
+  progress.stage = "POLICY_RULES";
+  checked(
+    input.acceptedIncludes(policy.include) &&
       equal(policy.require, [
         { login_method: { id: expected.google_idp_id } },
       ]) &&
       equal(policy.exclude, []),
   );
+  progress.stage = "POLICY_BINDING";
   checkBinding(app, policy, expected, env);
   checkBinding(listed, policy, expected, env);
   return { policy, expected, listed, app };

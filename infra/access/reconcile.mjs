@@ -124,10 +124,12 @@ function omitDuration({ session_duration: _, ...rest }) {
   return rest;
 }
 
-async function observe(env, declaration, request, members) {
+async function observe(env, declaration, request, members, progress = {}) {
   const account = env.ACCESS_ACCOUNT_ID;
+  progress.stage = "WORKER";
   const meta = await lookup(env, request);
   checked(meta.host === host);
+  progress.stage = "AUDIT_INPUT";
   const { policy, expected, app, listed } = await audit(
     { ...env, WORKER_PROOF: meta.proof },
     {
@@ -141,11 +143,14 @@ async function observe(env, declaration, request, members) {
       acceptedIncludes: (include) => members.read(include) !== null,
     },
     request,
+    progress,
   );
+  progress.stage = "APP_PROJECTION";
   checked(expected.worker_id === meta.tag && expected.hostname === host);
   const appBody = workerPreserveDraft(listed, app, expected, account, policy);
   checked(appBody);
   const scope = { repo, account, app: app.id, policy: policy.id };
+  progress.stage = "POLICY_PROJECTION";
   const policyBody = policyPayload(policy, expected.policy_id);
   const actual = make(
     hours(app.session_duration),
@@ -210,11 +215,19 @@ function declarations(env, baseRaw, desiredRaw) {
   return { base, desired, members: policyMembers(env, base, desired) };
 }
 
-export async function planAccess(env, baseRaw, desiredRaw, request = fetch) {
+export async function planAccess(
+  env,
+  baseRaw,
+  desiredRaw,
+  request = fetch,
+  onFailure,
+) {
+  // Only fixed stage names, never API responses, identifiers or exception messages.
+  const progress = { stage: "CONTEXT" };
   try {
     checked(credentials(env));
     const { base, desired, members } = declarations(env, baseRaw, desiredRaw);
-    const live = await observe(env, base, request, members);
+    const live = await observe(env, base, request, members, progress);
     const plan = threeWay(base, desired, live.actual);
     if (!plan.field) return plan;
     return {
@@ -222,6 +235,7 @@ export async function planAccess(env, baseRaw, desiredRaw, request = fetch) {
       reference: planReference(env, base, desired, members, live),
     };
   } catch {
+    onFailure?.(progress.stage);
     return { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" };
   }
 }
