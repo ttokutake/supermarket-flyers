@@ -6,7 +6,7 @@
     "path_includes": ["*"],
     "path_excludes": [],
     "root_directory": "/",
-    "build_caching_enabled": false,
+    "build_caching_enabled": true,
     "build_command": "pnpm run build",
     "deploy_command": "npx wrangler deploy"
   }
