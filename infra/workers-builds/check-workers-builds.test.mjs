@@ -521,3 +521,81 @@ test("invalid proposals and attempts to combine proposal and apply make no reque
     assert.equal(reads, 0);
   }
 });
+
+function previewResponse(enabled = false) {
+  return {
+    success: true,
+    result: {
+      script_tag: tag,
+      previews_enabled: enabled,
+      git_repository: fixture().result[0].repo_connection,
+    },
+  };
+}
+
+for (const [name, change] of Object.entries({
+  "missing setting": (body) => {
+    delete body.result.previews_enabled;
+  },
+  "invalid setting": (body) => {
+    body.result.previews_enabled = "false";
+  },
+  "different repository": (body) => {
+    body.result.git_repository.repo_name = "another";
+  },
+  "different tag": (body) => {
+    body.result.script_tag = "c".repeat(32);
+  },
+  errors: (body) => {
+    body.errors = [{}];
+  },
+})) {
+  test(`preview registration rejects ${name}`, async () => {
+    const body = previewResponse();
+    change(body);
+    const result = await enroll({}, Response.json(body));
+    assert.equal(result.code, 2);
+  });
+}
+
+async function enroll(changes, response, trigger = fixture()) {
+  const proposal = structuredClone(config);
+  Object.assign(proposal.expected, { previews_enabled: false }, changes);
+  const calls = [];
+  const result = await run(
+    env,
+    (url, opts) => {
+      calls.push([url, opts.method ?? "GET", opts.redirect]);
+      return url.endsWith("/triggers") ? Response.json(trigger) : response;
+    },
+    false,
+    undefined,
+    config,
+    proposal,
+  );
+  const base = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/builds/workers/${tag}`;
+  assert.deepEqual(
+    calls,
+    [
+      [`${base}/triggers`, "GET", "error"],
+      [base, "GET", "error"],
+    ].slice(0, calls.length),
+  );
+  return result;
+}
+test("accept only a separate, read-only registration matching production", async () => {
+  const ok = await enroll({}, Response.json(previewResponse()));
+  assert.equal(ok.code, 0);
+  assert.match(ok.message, /previews_enabled=false/);
+  const drift = fixture();
+  drift.result[0].build_command = "other";
+  for (const res of [
+    await enroll({ previews_enabled: true }, Response.json(previewResponse())),
+    await enroll({ build_command: "other" }, Response.json(previewResponse())),
+    await enroll({}, Response.json(previewResponse(true))),
+    await enroll({}, Response.json(previewResponse()), drift),
+    await enroll({}, new Response(null, { status: 403 })),
+    await enroll({}, new Response(null, { status: 302 })),
+  ])
+    assert.equal(res.code, 2);
+});
