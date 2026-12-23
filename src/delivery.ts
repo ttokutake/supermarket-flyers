@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { CorsoError, fetchCorso } from "./fuji-pdf.ts";
 import {
   currentIssue,
   fujiArticle,
@@ -17,6 +18,10 @@ async function metadata(url: string, signal: AbortSignal, type = "text/html") {
     headers: { Accept: type },
     signal,
   });
+  return readMetadata(response, type);
+}
+
+async function readMetadata(response: Response, type = "text/html") {
   if (
     !response.ok ||
     !response.headers.get("content-type")?.startsWith(type) ||
@@ -87,8 +92,15 @@ export async function readListing(path: string, signal: AbortSignal) {
   throw Error("Unsupported listing");
 }
 export async function fujiIssue(signal: AbortSignal) {
-  const entry = fujiArticle(await metadata(sources.fuji, signal), new Date());
-  const { pdf } = fujiLink(await metadata(entry.url, signal), entry);
+  const shop = await fetchCorso(sources.fuji, signal, "shop");
+  const entry = fujiArticle(await readMetadata(shop), new Date());
+  const news = await fetchCorso(entry.url, signal, "news");
+  const article = await readMetadata(news);
+  if (
+    /<div class="out_term">\s*この情報は公開期間が終了しています/.test(article)
+  )
+    throw new CorsoError("ended");
+  const { pdf } = fujiLink(article, entry);
   if (!pdf || Date.now() >= entry.endsAt) throw Error("No current PDF");
   const key = JSON.stringify([
     entry.url,

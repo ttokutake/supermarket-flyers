@@ -25,7 +25,10 @@ test("公式PDFの配信先と形式を限定し、認証や転送を使わな�
   expect(get).not.toHaveBeenCalled();
   expect((await readPaper(source, signal)).bytes.toString()).toBe(sample);
   expect(get).toHaveBeenCalledWith(source, {
-    headers: { Accept: "application/pdf" },
+    headers: {
+      Accept: "application/pdf",
+      "User-Agent": "Supermarket-Flyers/1.0",
+    },
     signal,
     cache: "no-store",
     credentials: "omit",

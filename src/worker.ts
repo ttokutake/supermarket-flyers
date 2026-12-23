@@ -1,5 +1,5 @@
 import { fujiIssue, paperVersion, readListing } from "./delivery.ts";
-import { readPaper } from "./fuji-pdf.ts";
+import { CorsoError, readPaper } from "./fuji-pdf.ts";
 
 interface Context {
   access?: object;
@@ -112,7 +112,9 @@ export async function serve(
     return Response.json(await readListing(path, AbortSignal.timeout(9000)), {
       headers,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof CorsoError)
+      headers.set("X-Flyer-Error", error.message);
     return new Response(null, { status: 503, headers });
   }
 }

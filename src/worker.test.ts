@@ -111,7 +111,15 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
   let noStore = false;
   let blocked = false;
   let pdfBlocked = false;
-  vi.stubGlobal("fetch", async (url: string) => {
+  let ended = false;
+  let newsBlocked = false;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (
+      !new Headers(init.headers)
+        .get("User-Agent")
+        ?.startsWith("Supermarket-Flyers/")
+    )
+      return new Response(null, { status: 403 });
     const news = `https://urawa-corso.com/shop/item_news.jsp?id=${article}&shopid=90100&inc=0`;
     const pdf = "https://urawa-corso.com/shop/pdfimage.jsp?id=5";
     const date = '<p class="date">掲載日：2026-12-18</p>';
@@ -125,6 +133,19 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
         html,
       );
     }
+    if (url === news && newsBlocked)
+      return new Response("upstream detail", {
+        status: 403,
+        headers: {
+          "Set-Cookie": "private=example",
+          "X-Flyer-Error": "upstream detail",
+        },
+      });
+    if (url === news && ended)
+      return new Response(
+        '<article><div class="out_term">この情報は公開期間が終了しています。</div></article>',
+        html,
+      );
     if (url === news)
       return new Response(
         `<article class="shopnewsitem cat1 main item">${date}<h4>${title}</h4><a href="${pdf}">PDF</a></article>`,
@@ -182,6 +203,23 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
   const newIssue = await visit(changed);
   expect(newIssue.status).toBe(200);
   expect(await newIssue.text()).toBe(next);
+  const previousDownloads = downloads;
+  newsBlocked = true;
+  const rejected = await visit(newIssue);
+  expect(rejected.status).toBe(503);
+  expect(rejected.body).toBeNull();
+  expect(rejected.headers.get("X-Flyer-Error")).toBe("news-403");
+  expect(rejected.headers.has("Set-Cookie")).toBe(false);
+  expect(rejected.headers.has("X-Flyer-Source")).toBe(false);
+  expect(downloads).toBe(previousDownloads);
+  newsBlocked = false;
+  ended = true;
+  const expired = await visit(newIssue);
+  expect(expired.status).toBe(503);
+  expect(expired.headers.get("X-Flyer-Error")).toBe("ended");
+  expect(expired.headers.has("X-Flyer-Source")).toBe(false);
+  expect(downloads).toBe(previousDownloads);
+  ended = false;
   noStore = true;
   const uncached = await visit(newIssue, true);
   expect(uncached.status).toBe(200);
@@ -191,12 +229,16 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
   const unavailable = await visit(newIssue, true);
   expect(unavailable.status).toBe(503);
   expect(unavailable.body).toBeNull();
+  expect(unavailable.headers.get("X-Flyer-Error")).toBe("pdf-403");
   expect(unavailable.headers.get("X-Flyer-Source")).toContain(
     "pdfimage.jsp?id=5",
   );
   pdfBlocked = false;
   blocked = true;
-  expect((await visit(newIssue)).status).toBe(503);
+  const denied = await visit(newIssue);
+  expect(denied.status).toBe(503);
+  expect(denied.headers.get("X-Flyer-Error")).toBe("shop-403");
+  expect(denied.headers.has("X-Flyer-Source")).toBe(false);
   blocked = false;
   vi.advanceTimersByTime(6 * 86400000);
   expect((await visit(newIssue)).status).toBe(503);
