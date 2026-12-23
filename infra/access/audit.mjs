@@ -148,23 +148,40 @@ export async function audit(env, input, request, progress = {}) {
     return body;
   }
   progress.stage = "LIST_READ";
-  const { result: apps, result_info: info } = await get(
-    "apps?page=1&per_page=50",
+  const page = (n) => get(`apps?page=${n}&per_page=50`);
+  const { result: apps, result_info: info = {} } = await page(1);
+  progress.stage = "LIST_RESPONSE";
+  checked(Array.isArray(apps) && apps.length > 0 && apps.length <= 50);
+  function validPage(meta, number, count) {
+    return (
+      meta &&
+      typeof meta === "object" &&
+      !Array.isArray(meta) &&
+      (meta.page === undefined || meta.page === number) &&
+      (meta.total_pages === undefined || meta.total_pages === 1) &&
+      (meta.count === undefined || meta.count === count) &&
+      (meta.per_page === undefined || meta.per_page === 50) &&
+      (meta.total_count === undefined || meta.total_count === apps.length)
+    );
+  }
+  progress.stage = "LIST_PAGINATION";
+  checked(validPage(info, 1, apps.length));
+  // Without a total, a short first page alone cannot prove completeness.
+  // Require an empty next page, with no contradictory metadata.
+  if (info.total_count === undefined) {
+    progress.stage = "LIST_NEXT_READ";
+    checked(apps.length < 50);
+    const { result: next, result_info: meta = {} } = await page(2);
+    progress.stage = "LIST_NEXT_CONTENT";
+    checked(Array.isArray(next) && next.length === 0);
+    progress.stage = "LIST_NEXT_METADATA";
+    checked(validPage(meta, 2, 0));
+  }
+  progress.stage = "LIST_IDS";
+  checked(
+    apps.every((a) => text(a?.id, uuid)) &&
+      new Set(apps.map((a) => a.id.toLowerCase())).size === apps.length,
   );
-  progress.stage = "LIST_SHAPE";
-  if (
-    !Array.isArray(apps) ||
-    info?.page !== 1 ||
-    info.total_pages !== 1 ||
-    info.count !== apps.length ||
-    info.total_count !== apps.length ||
-    !apps.every((a) => text(a?.id, uuid)) ||
-    new Set(apps.map((a) => a.id.toLowerCase())).size !== apps.length ||
-    (info.per_page !== undefined &&
-      (!Number.isSafeInteger(info.per_page) || info.per_page < apps.length)) ||
-    apps.length > 50
-  )
-    throw new Error();
 
   // Discover identifiers only within the verified Worker binding.
   progress.stage = "WORKER_BINDING";
