@@ -33,7 +33,7 @@ export const stores = [
 
 export function selectedIndex(hash: string) {
   const index = stores.findIndex((store) => hash === `#${store.id}`);
-  return index < 0 ? stores.findIndex((store) => store.id === "yaoko") : index;
+  return Math.max(index, 0);
 }
 
 export function move(index: number, key: string) {
