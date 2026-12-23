@@ -86,7 +86,8 @@ export async function serve(
     if (path === "/listing/fuji") {
       if (
         req.method !== "POST" ||
-        req.body !== null ||
+        h.has("Transfer-Encoding") ||
+        (h.get("Content-Length") ?? "0") !== "0" ||
         h.get("Origin") !== url.origin ||
         h.get("Sec-Fetch-Dest") !== "empty" ||
         h.get("X-Flyer-View") !== "fuji" ||
@@ -95,6 +96,12 @@ export async function serve(
         )
       )
         return deny();
+      // workerd represents an empty POST as a stream. Stop at the first byte.
+      if (req.body) {
+        for await (const chunk of req.body) {
+          if (chunk.byteLength) return deny();
+        }
+      }
       return await fuji(req, headers, AbortSignal.timeout(20000));
     }
     if (
