@@ -151,20 +151,28 @@ export async function audit(env, input, request, progress = {}) {
   const { result: apps, result_info: info } = await get(
     "apps?page=1&per_page=50",
   );
-  progress.stage = "LIST_SHAPE";
-  if (
-    !Array.isArray(apps) ||
-    info?.page !== 1 ||
-    info.total_pages !== 1 ||
-    info.count !== apps.length ||
-    info.total_count !== apps.length ||
-    !apps.every((a) => text(a?.id, uuid)) ||
-    new Set(apps.map((a) => a.id.toLowerCase())).size !== apps.length ||
-    (info.per_page !== undefined &&
-      (!Number.isSafeInteger(info.per_page) || info.per_page < apps.length)) ||
-    apps.length > 50
-  )
-    throw new Error();
+  // An unfiltered list with a matching total proves completeness even when
+  // Cloudflare omits optional pagination fields. Reject contradictions.
+  progress.stage = "LIST_TOTAL";
+  checked(
+    Array.isArray(apps) &&
+      apps.length > 0 &&
+      apps.length <= 50 &&
+      info?.total_count === apps.length,
+  );
+  progress.stage = "LIST_PAGINATION";
+  checked(
+    (info.page === undefined || info.page === 1) &&
+      (info.total_pages === undefined || info.total_pages === 1) &&
+      (info.count === undefined || info.count === apps.length) &&
+      (info.per_page === undefined ||
+        (Number.isSafeInteger(info.per_page) && info.per_page >= apps.length)),
+  );
+  progress.stage = "LIST_IDS";
+  checked(
+    apps.every((a) => text(a?.id, uuid)) &&
+      new Set(apps.map((a) => a.id.toLowerCase())).size === apps.length,
+  );
 
   // Discover identifiers only within the verified Worker binding.
   progress.stage = "WORKER_BINDING";
