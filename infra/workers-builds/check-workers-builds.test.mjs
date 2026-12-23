@@ -29,6 +29,7 @@ const config = {
     build_caching_enabled: false,
     build_command: "fixture-build",
     deploy_command: "fixture-deploy",
+    previews_enabled: false,
   },
 };
 const check = (env, request, apply, baseline) =>
@@ -129,8 +130,9 @@ function fixture() {
   };
 }
 
-test("uses a scoped read and compares eight fields", async () => {
+test("uses scoped reads and compares nine fields", async () => {
   const result = await check(env, (url, options) => {
+    if (!url.endsWith("/triggers")) return Response.json(previewResponse());
     assert.equal(
       new URL(url).pathname,
       `/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/builds/workers/${tag}/triggers`,
@@ -140,7 +142,10 @@ test("uses a scoped read and compares eight fields", async () => {
     assert.ok(options.signal instanceof AbortSignal);
     return Response.json(fixture());
   });
-  assert.deepEqual(result, { code: 0, message: "match: 8 fields" });
+  assert.deepEqual(result, {
+    code: 0,
+    message: "match: 9 fields; previews_enabled=false",
+  });
 });
 
 test("only field names appear in drift output", async () => {
@@ -149,10 +154,15 @@ test("only field names appear in drift output", async () => {
     branch_includes: ["release"],
     deploy_command: "private fixture",
   });
-  assert.deepEqual(await check(env, () => Response.json(payload)), {
-    code: 1,
-    message: "drift: branch_includes, deploy_command",
-  });
+  assert.deepEqual(
+    await check(env, (url) =>
+      Response.json(url.endsWith("/triggers") ? payload : previewResponse()),
+    ),
+    {
+      code: 1,
+      message: "drift: branch_includes, deploy_command",
+    },
+  );
 });
 
 for (const [name, change] of Object.entries({
@@ -266,7 +276,10 @@ for (const mode of [
       },
       async (url, options) => {
         methods.push(options.method ?? "GET");
-        if (options.method !== "PATCH") return Response.json(payload);
+        if (options.method !== "PATCH")
+          return Response.json(
+            url.endsWith("/triggers") ? payload : previewResponse(),
+          );
         assert.equal(
           url,
           `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/builds/triggers/${id}`,
@@ -295,13 +308,13 @@ for (const mode of [
       third: [2, "GET"],
       initial: [2, ""],
       "invalid-baseline": [2, ""],
-      restore: [0, "GET PATCH GET"],
-      patch: [0, "GET PATCH GET"],
-      noop: [0, "GET"],
+      restore: [0, "GET GET PATCH GET GET"],
+      patch: [0, "GET GET PATCH GET GET"],
+      noop: [0, "GET GET"],
       disabled: [2, ""],
-      "bad-id": [2, "GET"],
-      denied: [2, "GET PATCH"],
-      unconfirmed: [1, "GET PATCH GET"],
+      "bad-id": [2, "GET GET"],
+      denied: [2, "GET GET PATCH"],
+      unconfirmed: [1, "GET GET PATCH GET GET"],
     };
     assert.deepEqual([result.code, methods.join(" ")], expected[mode]);
   });
@@ -490,7 +503,9 @@ for (const [name, live, code] of [
       env,
       (_url, options) => {
         assert.equal(options.method ?? "GET", "GET");
-        return Response.json(payload);
+        return Response.json(
+          _url.endsWith("/triggers") ? payload : previewResponse(),
+        );
       },
       false,
       undefined,
@@ -559,6 +574,8 @@ for (const [name, change] of Object.entries({
 }
 
 async function enroll(changes, response, trigger = fixture()) {
+  const previous = structuredClone(config);
+  delete previous.expected.previews_enabled;
   const proposal = structuredClone(config);
   Object.assign(proposal.expected, { previews_enabled: false }, changes);
   const calls = [];
@@ -569,9 +586,10 @@ async function enroll(changes, response, trigger = fixture()) {
       return url.endsWith("/triggers") ? Response.json(trigger) : response;
     },
     false,
-    undefined,
-    config,
+    () => previous,
     proposal,
+    undefined,
+    { plan: true },
   );
   const base = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/builds/workers/${tag}`;
   assert.deepEqual(
@@ -598,4 +616,60 @@ test("accept only a separate, read-only registration matching production", async
     await enroll({}, new Response(null, { status: 302 })),
   ])
     assert.equal(res.code, 2);
+});
+
+test("changes to the preview setting are never sent to the production trigger", async () => {
+  const baseline = structuredClone(config);
+  baseline.expected.previews_enabled = true;
+  const live = fixture();
+  live.result[0].trigger_uuid = "12345678-1234-1234-1234-123456789abc";
+  let enabled = true;
+  const writes = [];
+  const request = async (url, opts) => {
+    if (opts.method === "PATCH") {
+      writes.push([url, JSON.parse(opts.body)]);
+      enabled = false;
+      return Response.json({ success: true });
+    }
+    return Response.json(
+      url.endsWith("/triggers") ? live : previewResponse(enabled),
+    );
+  };
+  const applyEnv = {
+    ...env,
+    BUILDS_EVENT_NAME: "push",
+    BUILDS_REF_PROTECTED: "true",
+    BUILDS_JOB: "apply",
+    BUILDS_REF: "refs/heads/main",
+    BUILDS_WORKFLOW_REF:
+      "ttokutake/supermarket-flyers/.github/workflows/builds-apply.yml@refs/heads/main",
+  };
+  assert.equal((await check(env, request)).code, 1);
+  assert.equal((await check(applyEnv, request, true, () => config)).code, 2);
+  assert.equal(writes.length, 0);
+  assert.equal((await check(applyEnv, request, true, () => baseline)).code, 0);
+  assert.deepEqual(writes, [
+    [
+      `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/builds/workers/${tag}`,
+      { previews_enabled: false },
+    ],
+  ]);
+  assert.equal((await check(env, request)).code, 0);
+});
+
+test("a proposed change cannot hide a live preview setting that differs from main", async () => {
+  const proposal = structuredClone(config);
+  proposal.expected.previews_enabled = true;
+  const result = await run(
+    env,
+    (url) =>
+      Response.json(
+        url.endsWith("/triggers") ? fixture() : previewResponse(true),
+      ),
+    false,
+    undefined,
+    config,
+    proposal,
+  );
+  assert.deepEqual(result, { code: 1, message: "drift: previews_enabled" });
 });
