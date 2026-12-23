@@ -322,10 +322,51 @@ test("optional page metadata can be absent only with a verified total", async ()
   }
 });
 
-test("missing totals, partial pages and contradictory metadata stop the plan", async () => {
+test("without a total, only an empty and consistent second page proves completeness", async () => {
+  for (const [ok, next] of [
+    [true, { result: [] }],
+    [
+      true,
+      {
+        result: [],
+        result_info: { page: 2, per_page: 50, count: 0, total_count: 1 },
+      },
+    ],
+    [false, { result: [{}] }],
+    [false, { result: [], result_info: { page: 1 } }],
+    [false, { result: [], result_info: { total_count: 2 } }],
+    [false, { result: [], result_info: { count: 1 } }],
+    [false, { result: [], result_info: { total_pages: 2 } }],
+    [false, { result: {} }],
+    [false, null],
+  ]) {
+    const f = reconcileFixture();
+    f.info = undefined;
+    let reads = 0;
+    const request = (url, opts) => {
+      assert.equal(opts.method, "GET");
+      if (!url.endsWith("/access/apps?page=2&per_page=50"))
+        return f.request(url, opts);
+      reads++;
+      return {
+        status: next ? 200 : 403,
+        json: () => ({ success: true, errors: [], ...next }),
+      };
+    };
+    const base = f.raw(f.baseline);
+    const result = await planAccess(f.env, base, base, request);
+    assert.equal(reads, 1);
+    assert.equal(
+      result.status,
+      ok ? "MATCH: DECLARED" : "STOP: ACCESS_SCOPE_OR_SCHEMA",
+    );
+  }
+});
+
+test("partial pages and contradictory metadata stop the plan", async () => {
   for (const info of [
-    undefined,
-    {},
+    null,
+    [],
     { total_count: 1 },
     { total_count: 3 },
     { total_count: "2" },
@@ -348,7 +389,7 @@ test("missing totals, partial pages and contradictory metadata stop the plan", a
       (stage) => reports.push(stage),
     );
     assert.deepEqual(plan, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
-    assert.match(reports[0], /^LIST_(TOTAL|PAGINATION|IDS)$/);
+    assert.match(reports[0], /^LIST_PAGINATION$/);
     assert.ok(f.requests.every(([, method]) => method === "GET"));
   }
 });
