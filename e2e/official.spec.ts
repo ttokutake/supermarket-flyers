@@ -62,7 +62,7 @@ for (const [width, height] of [
         });
       return route.abort();
     });
-    await page.goto("/");
+    await page.goto("/#yaoko");
     await expect(page.getByRole("tab")).toHaveText([
       "ヨーカドー",
       "ザ・ガーデン",
@@ -322,7 +322,7 @@ test("ビルド済み Worker は Access 認証後に公式の店舗画面を配�
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
-    if (url.pathname === "/listing/yaoko")
+    if (url.pathname === `/listing/${stores[0].id}`)
       return route.fulfill({ status: 503 });
     if (url.pathname !== "/" && !url.pathname.startsWith("/assets/"))
       return route.abort();
@@ -340,10 +340,12 @@ test("ビルド済み Worker は Access 認証後に公式の店舗画面を配�
   await expect(page.getByRole("tab")).toHaveText(
     stores.map((store) => store.tab),
   );
-  await expect(page.locator("#official")).toHaveAttribute(
-    "href",
-    sources.yaoko,
+  await expect(page.getByRole("tab").first()).toHaveAttribute(
+    "aria-selected",
+    "true",
   );
+  const firstSource = sources[stores[0].id];
+  await expect(page.locator("#official")).toHaveAttribute("href", firstSource);
   await expect(page.locator("#go")).toBeVisible();
-  await expect(page.locator("#go")).toHaveAttribute("href", sources.yaoko);
+  await expect(page.locator("#go")).toHaveAttribute("href", firstSource);
 });
