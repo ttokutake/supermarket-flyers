@@ -6,6 +6,7 @@ import {
   gardenThemes,
   imagePattern,
   type Listing,
+  revisitMs,
   sources,
   verticalViewer,
   yaokoImage,
@@ -197,7 +198,8 @@ function pictures(
     };
     const failed = () => {
       if (!signal.aborted && img.isConnected) {
-        if (!Array.isArray(images)) forgetFuji();
+        if (Array.isArray(images)) recent.delete(stores[active].id);
+        else forgetFuji();
         alternative(
           "紙面を表示できませんでした。公式サイトでご確認ください。",
           Array.isArray(images) ? "公式チラシを開く" : "公式PDFを開く",
@@ -223,6 +225,34 @@ function pictures(
   btn("bigger").onclick = () => scale(zoom + 50);
   btn("fit").onclick = () => scale(100);
   draw(0);
+}
+
+const recent = new Map<string, Listing>();
+async function authorized(signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(8000);
+  const session = await fetch("/", {
+    method: "HEAD",
+    cache: "no-store",
+    redirect: "manual",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  }).catch(() => null);
+  return session?.status === 200;
+}
+
+async function listing(id: string, signal: AbortSignal, refresh: boolean) {
+  const saved = recent.get(id);
+  recent.delete(id);
+  if (!refresh && saved?.reuseUntil && Date.now() < saved.reuseUntil) {
+    if (!(await authorized(signal))) throw Error("Access unavailable");
+    if (Date.now() < saved.reuseUntil) return saved;
+  }
+  const response = await fetch(`/listing/${id}`, {
+    signal,
+    cache: "no-store",
+    credentials: location.protocol === "https:" ? "same-origin" : "omit",
+  });
+  if (!response.ok) throw Error();
+  return (await response.json()) as Listing;
 }
 
 function day() {
@@ -269,17 +299,9 @@ async function show(index: number, refresh = false) {
     return garden(signal);
   }
   try {
-    const response =
-      id === "fuji"
-        ? await fetchFuji(signal, refresh)
-        : await fetch(`/listing/${id}`, {
-            signal,
-            cache: "no-store",
-            credentials:
-              location.protocol === "https:" ? "same-origin" : "omit",
-          });
-    if (signal.aborted) return;
     if (id === "fuji") {
+      const response = await fetchFuji(signal, refresh);
+      if (signal.aborted) return;
       const problem = response.headers.get("X-Flyer-Error") ?? "";
       const pdf = response.headers.get("x-flyer-source");
       if (!pdf || !corsoPdf.test(pdf)) {
@@ -321,8 +343,7 @@ async function show(index: number, refresh = false) {
       }
       return;
     }
-    if (!response.ok) throw Error();
-    const data: Listing = await response.json();
+    const data = await listing(id, signal, refresh);
     if (signal.aborted) return;
     origin.textContent = `${origins[id]} ・ ${data.period}`;
     if (id === "inageya" && data.viewer && verticalViewer(data.viewer))
@@ -333,8 +354,16 @@ async function show(index: number, refresh = false) {
       data.images.every((s) =>
         (id === "yaoko" ? yaokoImage : imagePattern).test(s),
       )
-    )
+    ) {
+      const remaining = (data.reuseUntil ?? 0) - Date.now();
+      if (remaining > 0 && remaining <= revisitMs) {
+        recent.set(id, data);
+        window.setTimeout(() => {
+          if (recent.get(id) === data) recent.delete(id);
+        }, remaining);
+      }
       return pictures(data.images, signal);
+    }
     throw Error();
   } catch {
     if (!signal.aborted && id === "fuji") {
@@ -355,15 +384,8 @@ window.addEventListener("hashchange", () => show(selectedIndex(location.hash)));
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden) return;
   // A Home Screen app can resume an existing page long after Access expired.
-  if (matchMedia("(display-mode: standalone)").matches) {
-    const session = await fetch("/", {
-      method: "HEAD",
-      cache: "no-store",
-      redirect: "manual",
-      signal: AbortSignal.timeout(8000),
-    }).catch(() => null);
-    if (!session?.ok) return location.reload();
-  }
+  if (matchMedia("(display-mode: standalone)").matches && !(await authorized()))
+    return location.reload();
   if (day() !== lastDay) void show(active);
 });
 void show(active);

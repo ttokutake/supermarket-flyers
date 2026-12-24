@@ -17,6 +17,7 @@ export function yaokoIssue(payload: unknown, now: Date) {
   )?.data;
   if (data?.shop_name !== "浦和パルコ店" || !Array.isArray(data.flyers))
     throw Error("Unexpected store");
+  let nextStart = Infinity;
   for (const item of data.flyers) {
     const id = String(item.flyer_id);
     const title = String(item.title);
@@ -25,8 +26,14 @@ export function yaokoIssue(payload: unknown, now: Date) {
       continue;
     const start = Date.parse(String(item.datetime_start));
     const end = Date.parse(String(item.datetime_end));
-    if (start <= now.getTime() && now.getTime() <= end)
-      return { id, title, period: valid.label };
+    if (start > now.getTime()) nextStart = Math.min(nextStart, start);
+    if (start <= now.getTime() && now.getTime() < end)
+      return {
+        id,
+        title,
+        period: valid.label,
+        endsAt: Math.min(nextStart, end, valid.endsAt),
+      };
   }
   throw Error("No current issue");
 }

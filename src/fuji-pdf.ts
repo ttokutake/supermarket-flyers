@@ -30,16 +30,17 @@ export async function fetchCorso(
   return response;
 }
 
-// Only reuse public PDFs without explicit cache rules. Never extend on a hit.
-export function reuseUntil(headers: Headers, now: number) {
-  if (
+// Respect explicit cache rules on every response, including redirects.
+export function allowsReuse(headers: Headers) {
+  return !(
     ["cache-control", "pragma", "expires", "age"].some((key) =>
       headers.has(key),
-    ) ||
-    headers.get("vary")?.includes("*")
-  )
-    return 0;
-  return now + 7 * 86400000;
+    ) || headers.get("vary")?.includes("*")
+  );
+}
+
+export function reuseUntil(headers: Headers, now: number) {
+  return allowsReuse(headers) ? now + 7 * 86400000 : 0;
 }
 
 // Internal only. The sole caller supplies the URL from the verified Corso article.

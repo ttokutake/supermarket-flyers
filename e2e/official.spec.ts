@@ -190,6 +190,67 @@ for (const [width, height] of [
     expect(outside).not.toContain(sources.garden);
   });
 }
+test("画像の再訪は認証後だけ再利用し、更新・期限・認証失敗時は古い号を出さない", async ({
+  page,
+  baseURL,
+}) => {
+  let now = Date.parse("2026-12-21T12:00:00+09:00");
+  await page.clock.setFixedTime(now);
+  let loads = 0;
+  let checks = 0;
+  let denied = false;
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const url = request.url();
+    if (url === baseURL && request.method() === "HEAD") {
+      checks++;
+      if (denied) return route.fulfill({ status: 403 });
+      if (checks === 2) {
+        now += 30000;
+        await page.clock.setFixedTime(now);
+      }
+      return route.fulfill({ status: 200 });
+    }
+    if (url === `${baseURL}listing/yaoko`)
+      return route.fulfill({
+        json: {
+          period: "12/21〜12/24",
+          reuseUntil: now + 30000,
+          images: [
+            `https://yap-pd.yaoko-net.com/assets/flyer/${++loads}/flyer_a.jpg`,
+          ],
+        },
+      });
+    if (url === `${baseURL}listing/yokado`)
+      return route.fulfill({ status: 503 });
+    if (url.startsWith("https://yap-pd.yaoko-net.com/"))
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"/>',
+      });
+    return url.startsWith(String(baseURL)) ? route.continue() : route.abort();
+  });
+  const back = async () => {
+    await page.locator("#yokado").click();
+    await page.locator("#yaoko").click();
+  };
+  const image = page.locator("#view img");
+  await page.goto("/#yaoko");
+  await expect(image).toBeVisible();
+  await back();
+  await expect(image).toHaveAttribute("src", /flyer\/1\//);
+  expect([checks, loads]).toEqual([1, 1]);
+  await page.locator("#refresh").click();
+  await expect(image).toHaveAttribute("src", /flyer\/2\//);
+  await back();
+  await expect(image).toHaveAttribute("src", /flyer\/3\//);
+  denied = true;
+  await back();
+  await expect(page.locator("#go")).toBeVisible();
+  await expect(image).toHaveCount(0);
+  expect([checks, loads]).toEqual([3, 3]);
+});
+
 test("ザ・ガーデンは印刷版の読み込みが遅い時だけ直接リンクを追加する", async ({
   page,
 }) => {
@@ -226,6 +287,8 @@ test("富士は毎回掲載号を照合し、更新ボタンの時だけ再取�
 }) => {
   await page.setContent("<h1>Sample</h1>");
   const sample = await page.pdf();
+  let workers = 0;
+  page.on("worker", () => workers++);
   const version = "a".repeat(64);
   const now = Date.parse("2026-12-21T10:00:00+09:00");
   await page.clock.setFixedTime(now);
@@ -262,6 +325,7 @@ test("富士は毎回掲載号を照合し、更新ボタンの時だけ再取�
   expect(requests).toBe(1);
   await back();
   expect(requests).toBe(2);
+  expect(workers).toBe(1);
   await page.locator("#refresh").click();
   await expect(page.locator("#go")).toBeVisible();
   expect(requests).toBe(3);
