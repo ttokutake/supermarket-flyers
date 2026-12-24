@@ -130,6 +130,10 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
     for (const path of [
       "/",
       "/index.html",
+      "/manifest.webmanifest",
+      "/apple-touch-icon.png",
+      "/icon-192.png",
+      "/icon-512.png",
       "/fuji-reader/pdf.min.mjs",
       "/fuji-reader/pdf.worker.min.mjs",
       "/listing/fuji",
@@ -143,6 +147,36 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
       expect(await denied.text()).toBe("");
     }
     expect(requests).toEqual([]);
+    const manifest = await mf.dispatchFetch(`${origin}/manifest.webmanifest`);
+    expect(manifest.headers.get("content-type")).toBe(
+      "application/manifest+json",
+    );
+    expect(manifest.headers.get("cache-control")).toBe("private, no-store");
+    expect(await manifest.json()).toMatchObject({
+      id: "/",
+      start_url: "/",
+      scope: "/",
+      display: "standalone",
+      icons: [
+        { src: "/icon-192.png", sizes: "192x192" },
+        { src: "/icon-512.png", sizes: "512x512" },
+      ],
+    });
+    for (const [name, size] of [
+      ["apple-touch-icon", 180],
+      ["icon-192", 192],
+      ["icon-512", 512],
+    ] as const) {
+      const icon = await mf.dispatchFetch(`${origin}/${name}.png`);
+      expect(icon.headers.get("content-type")).toBe("image/png");
+      expect(icon.headers.get("cache-control")).toBe("private, no-store");
+      const png = Buffer.from(await icon.arrayBuffer());
+      expect(png.equals(readFileSync(`src/pwa/${name}.png`))).toBe(true);
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([
+        size,
+        size,
+      ]);
+    }
     await page.clock.setFixedTime(clock);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.route("**/*", async (route) => {

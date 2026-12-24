@@ -1,7 +1,16 @@
+html {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+  --usable-height: calc(
+    100dvh -
+    env(safe-area-inset-top) -
+    env(safe-area-inset-bottom)
+  );
+}
 .today {
   width: min(100% - 2 * var(--gap), 860px);
   padding: 0;
-  --height: max(460px, calc(100dvh - 252px));
+  --height: max(460px, calc(var(--usable-height) - 252px));
 }
 .today header {
   margin: 10px 0 12px;
@@ -133,7 +142,7 @@
 @media (max-width: 650px) {
   .today {
     width: calc(100% - 16px);
-    --height: max(415px, calc(100dvh - 285px));
+    --height: max(415px, calc(var(--usable-height) - 285px));
   }
   .today header {
     margin: 4px 3px 6px;

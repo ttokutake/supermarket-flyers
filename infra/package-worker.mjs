@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname } from "node:path";
 
 // Cloudflare's Static Assets router does not propagate ctx.access. Embed only
-// the known text assets so every request reaches the same authorization gate.
+// the known assets so every request reaches the same authorization gate.
 const root = "dist";
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -11,6 +11,8 @@ const types = {
   ".js": "text/javascript",
   ".mjs": "text/javascript",
   ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json",
+  ".png": "image/png",
 };
 const files = {};
 // Verify the renderer copied from the locked pdfjs-dist package.
@@ -32,12 +34,16 @@ for (const name of assets)
     throw Error("Unexpected build asset");
 for (const path of [
   "/index.html",
+  "/manifest.webmanifest",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
   ...assets.map((name) => `/assets/${name}`),
   ...Object.keys(renderer).map((name) => `/fuji-reader/${name}`),
 ]) {
   files[path] = [
     types[extname(path)] ?? "text/plain",
-    readFileSync(root + path, "utf8"),
+    readFileSync(root + path, path.endsWith(".png") ? "base64" : "utf8"),
   ];
 }
 mkdirSync(".worker", { recursive: true });
@@ -45,6 +51,9 @@ writeFileSync(
   ".worker/index.mjs",
   `import {serve} from "../src/worker.ts";
 const files=${JSON.stringify(files)};
+for (const file of Object.values(files)) {
+  if (file[0] === "image/png") file[1] = Uint8Array.from(atob(file[1]), c => c.charCodeAt(0));
+}
 export default {fetch(req,env,ctx){return serve(req,env,ctx,files)}};
 `,
 );

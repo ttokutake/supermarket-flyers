@@ -4,7 +4,10 @@ import { CorsoError, readPaper } from "./fuji-pdf.ts";
 interface Context {
   access?: object;
 }
-type Assets = Record<string, [mime: string, body: string]>;
+type Assets = Record<
+  string,
+  [mime: string, body: string | Uint8Array<ArrayBuffer>]
+>;
 
 // An untrusted hint can only suppress a body to its own caller. Never use it
 // for authorization, to select a URL, or as content for another request.

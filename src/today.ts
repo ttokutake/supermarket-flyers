@@ -352,7 +352,18 @@ async function show(index: number, refresh = false) {
 }
 btn("refresh").onclick = () => show(active, true);
 window.addEventListener("hashchange", () => show(selectedIndex(location.hash)));
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && day() !== lastDay) void show(active);
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) return;
+  // A Home Screen app can resume an existing page long after Access expired.
+  if (matchMedia("(display-mode: standalone)").matches) {
+    const session = await fetch("/", {
+      method: "HEAD",
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => null);
+    if (!session?.ok) return location.reload();
+  }
+  if (day() !== lastDay) void show(active);
 });
 void show(active);

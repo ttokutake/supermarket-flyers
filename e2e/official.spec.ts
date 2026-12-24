@@ -379,3 +379,59 @@ test("ビルド済み Worker は Access 認証後に公式の店舗画面を配�
   await expect(page.locator("#go")).toBeVisible();
   await expect(page.locator("#go")).toHaveAttribute("href", firstSource);
 });
+
+test("ホーム画面からの復帰時に認証が切れていたらページを開き直す", async ({
+  page,
+  baseURL,
+}) => {
+  await page.addInitScript(() => {
+    const query = window.matchMedia.bind(window);
+    window.matchMedia = (media) =>
+      query(media === "(display-mode: standalone)" ? "all" : media);
+  });
+  let expired = false;
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    if (request.url() === baseURL && expired) {
+      if (request.method() === "HEAD")
+        return route.fulfill({
+          status: 302,
+          headers: { location: "https://login.invalid/" },
+        });
+      return route.fulfill({
+        contentType: "text/html",
+        body: "<h1>Login</h1>",
+      });
+    }
+    if (
+      request.url().includes("/listing/") ||
+      !request.url().startsWith(String(baseURL))
+    )
+      return route.abort();
+    return route.continue();
+  });
+  await page.goto("/");
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
+    "crossorigin",
+    "use-credentials",
+  );
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute(
+    "href",
+    /apple-touch-icon\.png$/,
+  );
+  await expect(page.getByRole("tab").first()).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const resume = () =>
+    page.evaluate(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  const check = page.waitForResponse((r) => r.request().method() === "HEAD");
+  await resume();
+  expect((await check).status()).toBe(200);
+  expired = true;
+  await resume();
+  await expect(page.getByRole("heading", { name: "Login" })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(0);
+});
