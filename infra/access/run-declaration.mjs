@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual as equal } from "node:util";
 import { audit } from "./audit.mjs";
 import { checked } from "./validation.mjs";
@@ -127,8 +127,7 @@ export async function checkAccess(
         trusted.precedence === proposed.precedence,
     );
     const acceptedIncludes = memberCheck(env.ACCESS_ALLOWED_EMAILS_JSON);
-    progress.stage = "WORKER";
-    const meta = await lookup(env, request);
+    const meta = await lookup(env, request, progress);
     checked(meta.host === host);
     progress.stage = "AUDIT_INPUT";
     await audit(
@@ -154,8 +153,60 @@ export async function checkAccess(
   }
 }
 
-function declarations() {
-  const { GITHUB_EVENT_NAME, GITHUB_SHA, GITHUB_EVENT_PATH } = process.env;
+// Only a fresh comparison against the individual PR can approve its SHA.
+// Duration differences are the only drift the declaration alone can repair.
+export async function review(env, current, proposal, request = fetch) {
+  const heads = JSON.parse(env.HEADS);
+  const daily = env.GITHUB_EVENT_NAME === "schedule";
+  checked(
+    credentials(env) && (daily || env.GITHUB_EVENT_NAME === "workflow_run"),
+  );
+  checked(
+    Array.isArray(heads) &&
+      heads.every((h) => hex(h, 40)) &&
+      (daily || heads.length <= 1),
+  );
+  let main = "unchecked";
+  const passed = [];
+  if (daily) {
+    let reason;
+    const result = await checkAccess(
+      env,
+      current,
+      current,
+      request,
+      (stage) => {
+        reason = stage;
+      },
+    );
+    main = result.status === "MATCH: DECLARED" ? "match" : reason;
+    console.log("main", result.status, reason ?? "");
+    if (!["match", "APP_DURATION", "POLICY_DURATION"].includes(main))
+      return { main, passed };
+  }
+  for (const sha of heads) {
+    const raw = proposal(sha);
+    if (!raw) {
+      console.error(sha, "STOP: MISSING_DECLARATION");
+      continue;
+    }
+    const result = await checkAccess(env, current, raw, request, (stage) =>
+      console.error(sha, "Access check stopped at", stage),
+    );
+    console.log(sha, result.status);
+    if (result.status === "MATCH: DECLARED") passed.push(sha);
+  }
+  return { main, passed };
+}
+
+async function run() {
+  const {
+    GITHUB_EVENT_NAME,
+    GITHUB_SHA,
+    GITHUB_EVENT_PATH,
+    RUNNER_TEMP,
+    GITHUB_OUTPUT,
+  } = process.env;
   const path = "infra/access/access.json";
   const git = (...args) =>
     execFileSync("git", args, {
@@ -165,35 +216,41 @@ function declarations() {
   checked(
     hex(GITHUB_SHA, 40) && git("rev-parse", "HEAD").trim() === GITHUB_SHA,
   );
-  const [mode, file] = process.argv.slice(2);
+  checked(process.argv.length === 3);
+  const mode = process.argv[2];
   const current = readFileSync(path, "utf8");
-  if (mode === "pr") {
-    checked(GITHUB_EVENT_NAME === "workflow_run" && process.argv.length === 4);
-    return [current, readFileSync(file, "utf8")];
+  if (mode === "review") {
+    const { main, passed } = await review(process.env, current, (sha) => {
+      try {
+        return readFileSync(`${RUNNER_TEMP}/${sha}.json`, "utf8");
+      } catch {
+        return null;
+      }
+    });
+    appendFileSync(
+      GITHUB_OUTPUT,
+      `main=${main}\npassed=${JSON.stringify(passed)}\n`,
+    );
+    return;
   }
-  checked(
-    mode === "main" &&
-      GITHUB_EVENT_NAME === "push" &&
-      process.argv.length === 3,
-  );
+  checked(mode === "main" && GITHUB_EVENT_NAME === "push");
   const { before } = JSON.parse(readFileSync(GITHUB_EVENT_PATH, "utf8"));
   checked(hex(before, 40) && before !== GITHUB_SHA);
   git("merge-base", "--is-ancestor", before, GITHUB_SHA);
-  return [git("show", `${before}:${path}`), current];
+  const result = await checkAccess(
+    process.env,
+    git("show", `${before}:${path}`),
+    current,
+    fetch,
+    (stage) => console.error(`Access check stopped at ${stage}`),
+  );
+  console.log(result.status);
+  process.exitCode = result.status === "MATCH: DECLARED" ? 0 : 1;
 }
 
 if (import.meta.main) {
   try {
-    const [trusted, proposed] = declarations();
-    const result = await checkAccess(
-      process.env,
-      trusted,
-      proposed,
-      fetch,
-      (stage) => console.error(`Access check stopped at ${stage}`),
-    );
-    console.log(result.status);
-    process.exitCode = result.status === "MATCH: DECLARED" ? 0 : 1;
+    await run();
   } catch {
     console.error("STOP: ACCESS_AUDIT_CONTEXT");
     process.exitCode = 1;

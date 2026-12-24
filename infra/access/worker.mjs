@@ -48,7 +48,8 @@ export function verified(env, e, now = minute()) {
   return false;
 }
 
-export async function lookup(env, request = fetch) {
+export async function lookup(env, request = fetch, progress = {}) {
+  progress.stage = "WORKER_READ";
   const { ACCESS_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = env;
   if (!id(account) || !token || !/^[^\s]+$/.test(token)) throw new Error();
   const response = await request(
@@ -60,8 +61,11 @@ export async function lookup(env, request = fetch) {
       headers: { Authorization: `Bearer ${token}` },
     },
   );
+  if (response.status === 401 || response.status === 403)
+    progress.stage = "WORKER_READ_DENIED";
   if (response.status !== 200) throw new Error();
   const { result, success, errors } = await response.json();
+  progress.stage = "WORKER";
   if (
     success !== true ||
     !Array.isArray(errors) ||

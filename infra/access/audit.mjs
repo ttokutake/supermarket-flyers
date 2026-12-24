@@ -227,10 +227,11 @@ export async function audit(env, input, request, progress = {}) {
       policy.decision === "allow" &&
       policy.reusable === true &&
       policy.app_count === 1 &&
-      input.acceptedIncludes(policy.include) &&
       equal(policy.require, [{ login_method: { id: googleIdp } }]) &&
       equal(policy.exclude, []),
   );
+  progress.stage = "POLICY_MEMBERS";
+  checked(input.acceptedIncludes(policy.include));
   progress.stage = "POLICY_USAGE_READ";
   const { result: usage, result_info: page = {} } = await get(
     `policies/${policyId}/usage?page=1&per_page=50`,
@@ -246,7 +247,7 @@ export async function audit(env, input, request, progress = {}) {
       (page.total_pages === undefined || page.total_pages === 1) &&
       (page.per_page === undefined || page.per_page === 50),
   );
-  progress.stage = "APP_DETAILS";
+  progress.stage = "APP_TARGET";
   const expected = {
     hostname: input.hostname,
     path: input.path,
@@ -265,7 +266,9 @@ export async function audit(env, input, request, progress = {}) {
       verified(env, expected) &&
       target(listed, expected, env),
   );
+  progress.stage = "APP_DETAILS";
   const { result: app } = await get(`apps/${listed.id}`);
+  progress.stage = "APP_BINDING";
   checkBinding(listed, policy, expected, env);
   checkBinding(app, policy, expected, env);
   checkSameOptions(listed, app);
