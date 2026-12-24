@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { defineConfig } from "vite";
@@ -8,6 +8,7 @@ export default defineConfig(({ isPreview, mode }) => {
   // Only the official Fuji PDF is rendered. No upload or persistent file store.
   const publicDir = "node_modules/.official-viewer";
   if (!isPreview && mode !== "test") {
+    cpSync("src/pwa", publicDir, { recursive: true });
     const src = dirname(
       createRequire(import.meta.url).resolve("pdfjs-dist/package.json"),
     );
