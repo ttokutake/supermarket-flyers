@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { CorsoError, fetchCorso } from "./fuji-pdf.ts";
+import { allowsReuse, CorsoError, fetchCorso } from "./fuji-pdf.ts";
 import {
   currentIssue,
   fujiArticle,
@@ -10,16 +10,9 @@ import {
   yaokoPages,
   yokado,
 } from "./listings.ts";
-import { sources } from "./official.ts";
+import { type Listing, revisitMs, sources } from "./official.ts";
 
-async function metadata(url: string, signal: AbortSignal, type = "text/html") {
-  const response = await fetch(url, {
-    redirect: "manual",
-    headers: { Accept: type },
-    signal,
-  });
-  return readMetadata(response, type);
-}
+type Get = (url: string, type?: string) => Promise<Response>;
 
 async function readMetadata(response: Response, type = "text/html") {
   if (
@@ -49,47 +42,62 @@ async function readMetadata(response: Response, type = "text/html") {
   return text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
 }
 
-async function readYaoko(now: Date, signal: AbortSignal) {
+async function readYaoko(now: Date, get: Get) {
+  const json = async (url: URL) => {
+    const type = "application/json";
+    return JSON.parse(await readMetadata(await get(url.href, type), type));
+  };
   const base = new URL("/api/", sources.yaoko);
   const list = new URL("flyers?shop_code=1188", base);
-  const issue = yaokoIssue(
-    JSON.parse(await metadata(list.href, signal, "application/json")),
-    now,
-  );
+  const issue = yaokoIssue(await json(list), now);
   const detail = new URL(`flyer?shop_code=1188&flyer_id=${issue.id}`, base);
-  return yaokoPages(
-    JSON.parse(await metadata(detail.href, signal, "application/json")),
-    issue,
-  );
+  const pages = yaokoPages(await json(detail), issue);
+  if (Date.now() >= issue.endsAt) throw Error("Expired");
+  return { ...pages, reuseUntil: issue.endsAt };
 }
 
-async function readYokado(now: Date, signal: AbortSignal) {
+async function readYokado(now: Date, get: Get) {
+  const metadata = async (url: string) => readMetadata(await get(url));
   // Only a published /new redirect and, if needed, one linked issue for this store.
-  const r = await fetch(sources.yokado, {
-    redirect: "manual",
-    signal,
-    headers: { Accept: "text/html" },
-  });
+  const r = await get(sources.yokado);
   await r.body?.cancel();
   const location = r.headers.get("location");
   if (!location || ![301, 302, 303, 307, 308].includes(r.status))
     throw Error("No issue link");
   const first = issueUrl(location);
-  const html = await metadata(first, signal);
+  const html = await metadata(first);
   const selected = currentIssue(html, now);
   return yokado(
-    selected && selected !== first ? await metadata(selected, signal) : html,
+    selected && selected !== first ? await metadata(selected) : html,
     now,
   );
 }
 
 export async function readListing(path: string, signal: AbortSignal) {
   const now = new Date();
-  if (path === "/listing/yaoko") return readYaoko(now, signal);
-  if (path === "/listing/yokado") return readYokado(now, signal);
+  // Both stores use whole shopping days in Japan. Never carry a selection
+  // across midnight, even when this issue will still be available tomorrow.
+  const midnight =
+    Math.floor((+now + 9 * 3600000) / 86400000) * 86400000 + 15 * 3600000;
+  let until = Math.min(+now + revisitMs, midnight);
+  const get: Get = async (url, type = "text/html") => {
+    const response = await fetch(url, {
+      redirect: "manual",
+      headers: { Accept: type },
+      signal,
+    });
+    if (!allowsReuse(response.headers)) until = 0;
+    return response;
+  };
   if (path === "/listing/inageya")
-    return inageya(await metadata(sources.inageya, signal), now);
-  throw Error("Unsupported listing");
+    return inageya(await readMetadata(await get(sources.inageya)), now);
+  let listing: Listing;
+  if (path === "/listing/yaoko") listing = await readYaoko(now, get);
+  else if (path === "/listing/yokado") listing = await readYokado(now, get);
+  else throw Error("Unsupported listing");
+  if (Date.now() >= midnight) throw Error("Expired");
+  listing.reuseUntil = Math.min(until, listing.reuseUntil ?? until);
+  return listing;
 }
 export async function fujiIssue(signal: AbortSignal) {
   const shop = await fetchCorso(sources.fuji, signal, "shop");

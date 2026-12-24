@@ -56,7 +56,9 @@ export function verticalViewer(raw: string) {
 }
 export const corsoPdf =
   /^https:\/\/urawa-corso\.com\/shop\/pdfimage\.jsp\?id=[1-9]\d{0,9}$/;
+export const revisitMs = 30_000;
 export type Listing = {
+  reuseUntil?: number;
   pdf?: string;
   period: string;
   viewer?: string;

@@ -9,6 +9,7 @@ interface DocumentPages {
   }>;
 }
 interface Reader {
+  PDFWorker: new () => { destroy(): void };
   GlobalWorkerOptions: { workerSrc: string };
   getDocument(options: object): {
     promise: Promise<DocumentPages>;
@@ -23,6 +24,9 @@ type DisplayedPaper = {
   hint: string | null;
 };
 let displayed: DisplayedPaper | undefined;
+// Share only the renderer. Each viewing still owns and destroys its document.
+let renderer: InstanceType<Reader["PDFWorker"]> | undefined;
+let idle: number | undefined;
 let expiry: number | undefined;
 export function forgetFuji() {
   clearTimeout(expiry);
@@ -90,7 +94,10 @@ export async function openFuji(response: Response, signal: AbortSignal) {
   const data = await blob.arrayBuffer();
   signal.throwIfAborted();
   pdf.GlobalWorkerOptions.workerSrc = "/fuji-reader/pdf.worker.min.mjs";
+  clearTimeout(idle);
+  renderer ??= new pdf.PDFWorker();
   const task = pdf.getDocument({
+    worker: renderer,
     data,
     isEvalSupported: false,
     useWasm: false,
@@ -101,6 +108,10 @@ export async function openFuji(response: Response, signal: AbortSignal) {
   const close = () => {
     candidate = undefined;
     void task.destroy().catch(() => {});
+    idle = window.setTimeout(() => {
+      renderer?.destroy();
+      renderer = undefined;
+    }, 30_000);
   };
   signal.addEventListener("abort", close, { once: true });
   try {
@@ -143,7 +154,7 @@ export async function openFuji(response: Response, signal: AbortSignal) {
     };
   } catch (error) {
     signal.removeEventListener("abort", close);
-    close();
+    if (!signal.aborted) close();
     throw error;
   }
 }

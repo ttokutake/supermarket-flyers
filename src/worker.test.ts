@@ -101,6 +101,68 @@ test("認証後は追加設定なしで公式の掲載情報を取得する", as
   expect(await response.json()).toMatchObject({ viewer });
 });
 
+test("画像の掲載情報は全取得先の保存条件と次の切替時刻に従う", async () => {
+  vi.useFakeTimers();
+  const now = Date.parse("2026-12-21T12:00:00+09:00");
+  vi.setSystemTime(now);
+  const issue = {
+    title: "12/21〜12/24",
+    flyer_id: 10,
+    viewer_url: `${sources.yaoko}10`,
+    datetime_start: new Date(now - 1000),
+    datetime_end: new Date(now + 86400000),
+    page_count: 1,
+    image: "assets/flyer/10/flyer_H_0_1.jpg",
+  };
+  const flyers = [issue];
+  let blocked = "";
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url).pathname;
+    const headers = new Headers();
+    if (path === blocked) headers.set("Cache-Control", "no-store");
+    if (url === sources.yokado) {
+      headers.set("Location", "/flyers/00502/6/88");
+      return new Response(null, { status: 307, headers });
+    }
+    if (path.startsWith("/flyers/")) {
+      headers.set("Content-Type", "text/html");
+      return new Response(
+        '<meta name="description" content="12/21〜12/24"><img alt="イトーヨーカドー 浦和店 12/21〜12/24" src="https://content.hatobase.jp/flyer_details/1/main_image_1.progressive.jpeg">',
+        { headers },
+      );
+    }
+    return Response.json(
+      {
+        data:
+          path === "/api/flyers"
+            ? { shop_name: "浦和パルコ店", flyers }
+            : issue,
+      },
+      { headers },
+    );
+  });
+  async function until(id: string) {
+    const request = new Request(`${origin}/listing/${id}`, {
+      headers: { "Sec-Fetch-Site": "same-origin" },
+    });
+    const result = await serve(request, {}, authenticated, files);
+    expect(result.headers.get("cache-control")).toBe("private, no-store");
+    return (await result.json()).reuseUntil;
+  }
+  expect(await until("yaoko")).toBe(now + 30000);
+  for (blocked of ["/api/flyers", "/api/flyer"])
+    expect(await until("yaoko")).toBe(0);
+  for (blocked of ["/flyers/00502/new", "/flyers/00502/6/88"])
+    expect(await until("yokado")).toBe(0);
+  blocked = "";
+  issue.datetime_end = new Date(now + 12000);
+  expect(await until("yaoko")).toBe(now + 12000);
+  flyers.unshift({ ...issue, datetime_start: new Date(now + 5000) });
+  expect(await until("yaoko")).toBe(now + 5000);
+  vi.setSystemTime(now + 43200000 - 1000);
+  expect(await until("yokado")).toBe(now + 43200000);
+});
+
 test("認証後は追加設定なしで公式 PDF を表示し、1時間後と更新時に同じ号を再確認する", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-19T12:00:00+09:00"));
