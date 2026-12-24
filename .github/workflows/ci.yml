@@ -7,9 +7,13 @@ on:
 permissions:
   contents: read
 
+env:
+  WRANGLER_VERSION: "4.176.0"
+
+# Never cancel an active publish when a new commit reaches main.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
@@ -33,8 +37,6 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Validate Workers Builds expectations and mock API
-        run: node --test infra/workers-builds/check-workers-builds.test.mjs
       - name: Lint and formatting
         run: pnpm lint
       - name: Check for unused files
@@ -46,6 +48,10 @@ jobs:
       - name: Check Access declaration and mock API
         run: node --test infra/access/audit.test.mjs
   e2e:
+    outputs:
+      manifest: ${{ steps.verified.outputs.manifest }}
+    env:
+      WRANGLER_SEND_METRICS: "false"
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -63,10 +69,43 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Production build
         run: pnpm build
+      - name: Bundle the embedded site once and check the publish input
+        run: |
+          npm install --prefix "$RUNNER_TEMP/cli" --ignore-scripts --min-release-age=3 --no-audit --no-fund "wrangler@$WRANGLER_VERSION"
+          cli="$RUNNER_TEMP/cli/node_modules/.bin/wrangler"
+          "$cli" deploy --config wrangler.jsonc --dry-run --outdir "$RUNNER_TEMP/bundle"
+          mkdir "$RUNNER_TEMP/release"
+          cp "$RUNNER_TEMP/bundle/index.js" wrangler.jsonc "$RUNNER_TEMP/release/"
+          cd "$RUNNER_TEMP/release"
+          "$cli" deploy index.js --no-bundle --config wrangler.jsonc --dry-run --outdir "$RUNNER_TEMP/verify"
+          cmp index.js "$RUNNER_TEMP/verify/index.js"
+          sha256sum index.js wrangler.jsonc > "$RUNNER_TEMP/manifest"
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - name: End-to-end tests
+        env:
+          WRANGLER_PACKAGE: ${{ runner.temp }}/cli/node_modules/wrangler/package.json
         run: pnpm test:e2e
+      - name: Require the exact Worker exercised by workerd
+        id: verified
+        run: |
+          cd "$RUNNER_TEMP/release"
+          sha256sum -c "$RUNNER_TEMP/manifest"
+          test "$(cat "$RUNNER_TEMP/tested.sha256")" = "$(sha256sum index.js | cut -d' ' -f1)"
+          echo "manifest=$(sha256sum "$RUNNER_TEMP/manifest" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Save only the verified Worker and config for this main run
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.ref_protected && github.run_attempt == '1' &&
+          github.repository == 'ttokutake/supermarket-flyers'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/release/index.js
+            ${{ runner.temp }}/release/wrangler.jsonc
+          if-no-files-found: error
+          retention-days: 1
       - name: Upload Playwright failure diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -86,3 +125,76 @@ jobs:
           CHECKS_RESULT: ${{ needs.checks.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
         run: test "$CHECKS_RESULT" = success && test "$E2E_RESULT" = success
+
+  publish:
+    needs: [verify, e2e]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == '1' &&
+      github.repository == 'ttokutake/supermarket-flyers'
+    concurrency:
+      group: supermarket-flyers-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: cloudflare-production
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    steps:
+      - name: Require successful CodeQL and Access runs for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in codeql access-apply; do
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/$workflow.yml/runs"
+            for attempt in {1..60}; do
+              result=$(gh api "$runs?branch=main&event=push&head_sha=$GITHUB_SHA" \
+                --jq 'if .total_count == 1 then .workflow_runs[0].conclusion // "waiting" elif .total_count == 0 then "waiting" else "ambiguous" end')
+              case "$result" in
+                success) break ;;
+                waiting) sleep 10 ;;
+                *) echo "$workflow: $result"; exit 1 ;;
+              esac
+            done
+            test "$result" = success || { echo "Timed out waiting for $workflow"; exit 1; }
+          done
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: Prepare Wrangler without deployment credentials
+        run: npm install --prefix "$RUNNER_TEMP/cli" --ignore-scripts --min-release-age=3 --no-audit --no-fund "wrangler@$WRANGLER_VERSION"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worker-${{ github.sha }}
+          path: ${{ runner.temp }}/release
+      - name: Match the verified files and the existing private Worker
+        working-directory: ${{ runner.temp }}/release
+        env:
+          EXPECTED: ${{ needs.e2e.outputs.manifest }}
+        run: |
+          test "$(find . -mindepth 1 -printf '%P\n' | sort)" = $'index.js\nwrangler.jsonc'
+          test "$(sha256sum index.js wrangler.jsonc | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
+          sha256sum index.js wrangler.jsonc
+          jq -e '.name == "supermarket-flyers" and .workers_dev == true and .preview_urls == false and .routes == [] and .observability.enabled == false and (has("assets") | not)' wrangler.jsonc >/dev/null
+      - name: Reject reruns, overlapping Workers Builds and superseded commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          # Cloudflare Workers and Pages GitHub App. Reject a second deployment source.
+          checks="repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs"
+          test "$(gh api "$checks?app_id=85455&filter=all" --jq .total_count)" = 0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Deploy the verified Worker
+        working-directory: ${{ runner.temp }}/release
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          "$RUNNER_TEMP/cli/node_modules/.bin/wrangler" deploy index.js --no-bundle --config wrangler.jsonc --message "main $GITHUB_SHA"
