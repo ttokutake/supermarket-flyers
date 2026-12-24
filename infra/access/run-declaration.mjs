@@ -1,151 +1,201 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import {
-  accessDeclaration,
-  applyAccess,
-  planAccess,
-  stageAccess,
-} from "./reconcile.mjs";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { isDeepStrictEqual as equal } from "node:util";
+import { audit } from "./audit.mjs";
+import { checked } from "./validation.mjs";
+import { lookup } from "./worker.mjs";
 
-const path = "infra/access/access.json";
-const expectedRepo = "ttokutake/supermarket-flyers";
-const env = process.env;
+const repo = "ttokutake/supermarket-flyers";
+const host = "supermarket-flyers.tadatoshi-tokutake.workers.dev";
 const hex = (v, n) =>
   typeof v === "string" && v.length === n && /^[a-f0-9]+$/.test(v);
-const git = (...args) =>
-  execFileSync("git", args, {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-const assert = (condition) => {
-  if (!condition) throw new Error("Invalid reconciliation context");
-};
+const hours = (n) => Number.isInteger(n) && n >= 1 && n <= 744;
 
-export function parseDeclaration(text) {
-  assert(text.length <= 1024);
-  const parsed = JSON.parse(text);
-  const { google_idp_selector: selector, ...desired } = parsed;
-  assert(hex(selector, 64));
-  const raw = `${JSON.stringify(desired, null, 2)}\n`;
-  accessDeclaration(raw);
-  assert(
-    `${JSON.stringify(parsed, null, 2)}\n` === text.replaceAll("\r\n", "\n"),
-  );
-  return { raw, selector };
-}
-
-// On the first push only the pin was added. Never combine migration and changes.
-export function previousDeclaration(text, head) {
-  if (text.replaceAll("\r\n", "\n") === head.raw) return head;
-  return parseDeclaration(text);
-}
-
-function pushPair() {
-  assert(
-    env.GITHUB_EVENT_NAME === "push" &&
-      hex(env.ACCESS_BEFORE_SHA, 40) &&
-      !/^0+$/.test(env.ACCESS_BEFORE_SHA),
-  );
-  git("merge-base", "--is-ancestor", env.ACCESS_BEFORE_SHA, env.GITHUB_SHA);
-  const head = parseDeclaration(readFileSync(path, "utf8"));
-  const prior = git("ls-tree", env.ACCESS_BEFORE_SHA, "--", path).trim();
-  return {
-    before: prior
-      ? previousDeclaration(
-          git("show", `${env.ACCESS_BEFORE_SHA}:${path}`),
-          head,
-        )
-      : head,
-    head,
+export function parseDeclaration(raw) {
+  checked(typeof raw === "string" && raw.length <= 1024);
+  const d = JSON.parse(raw);
+  const canonical = {
+    version: 1,
+    worker: "supermarket-flyers",
+    path: "/",
+    admission: "google-email-allowlist",
+    precedence: d.precedence,
+    auto_redirect: true,
+    app_hours: d.app_hours,
+    policy_hours: d.policy_hours,
+    email_aliases: ["owner", "partner"],
+    google_idp_selector: d.google_idp_selector,
   };
+  checked(
+    hours(d.app_hours) &&
+      hours(d.policy_hours) &&
+      Number.isSafeInteger(d.precedence) &&
+      d.precedence >= 0 &&
+      hex(d.google_idp_selector, 64) &&
+      raw.replaceAll("\r\n", "\n") ===
+        `${JSON.stringify(canonical, null, 2)}\n`,
+  );
+  return d;
 }
 
-async function confirmMain() {
-  const response = await fetch(
-    `https://api.github.com/repos/${expectedRepo}/git/ref/heads/main`,
-    {
-      headers: { Authorization: `Bearer ${env.GH_TOKEN}` },
-      signal: AbortSignal.timeout(10000),
-      redirect: "error",
-    },
-  );
-  assert(response.ok && (await response.json()).object?.sha === env.GITHUB_SHA);
+// Keep the selector namespace so the pinned Google IdP stays valid.
+export function googleSelector(account, googleIdp) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        "basketball-news/access/google-selector/v1",
+        account,
+        googleIdp,
+      ]),
+    )
+    .digest("hex");
 }
 
-async function main() {
-  const mode = process.argv[2];
-  assert(
-    env.GITHUB_REPOSITORY === expectedRepo &&
-      env.GITHUB_REF === "refs/heads/main" &&
-      env.GITHUB_REF_PROTECTED === "true" &&
-      env.GITHUB_RUN_ATTEMPT === "1" &&
-      hex(env.GITHUB_SHA, 40) &&
-      git("rev-parse", "HEAD").trim() === env.GITHUB_SHA,
+function memberCheck(raw) {
+  const emails = JSON.parse(raw);
+  checked(
+    Array.isArray(emails) &&
+      emails.length === 2 &&
+      emails.every(
+        (address) =>
+          typeof address === "string" &&
+          address.length <= 254 &&
+          /^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(address),
+      ) &&
+      emails[0].toLowerCase() !== emails[1].toLowerCase(),
   );
-  let patch;
-  if (mode === "pr") {
-    assert(
-      env.GITHUB_EVENT_NAME === "workflow_run" && process.argv.length === 4,
-    );
-    patch = {
-      before: parseDeclaration(readFileSync(path, "utf8")),
-      head: parseDeclaration(readFileSync(process.argv[3], "utf8")),
-    };
-  } else {
-    assert(
-      ["plan", "stage", "apply"].includes(mode) && process.argv.length === 3,
-    );
-    patch = pushPair();
-  }
-  const { before, head } = patch;
-  assert(before.selector === head.selector);
-  const cf = {
-    ...env,
-    GITHUB_BEFORE: env.ACCESS_BEFORE_SHA,
-    ACCESS_GOOGLE_IDP_SELECTOR: head.selector,
-  };
-  if (mode === "pr" || mode === "plan") {
-    const result = await planAccess(cf, before.raw, head.raw, fetch, (stage) =>
-      console.error(`Access check stopped at ${stage}`),
-    );
-    if (result.status.startsWith("STOP:")) return result.status;
-    if (mode === "plan") {
-      assert(!result.reference || hex(result.reference, 64));
-      writeFileSync(
-        env.GITHUB_OUTPUT,
-        `reference=${result.reference || ""}\n`,
-        {
-          flag: "a",
-        },
-      );
-    }
-    return result.status;
-  }
-  assert(hex(env.REFERENCE, 64));
-  const capsulePath = join(env.RUNNER_TEMP, "access-reconcile.sealed");
-  if (mode === "stage") {
-    await confirmMain();
-    const capsule = await stageAccess(cf, before.raw, head.raw, {
-      reference: env.REFERENCE,
+  const [a, b] = emails.map((email) => ({ email: { email } }));
+  return (rules) => equal(rules, [a, b]) || equal(rules, [b, a]);
+}
+
+async function checkLogin(request) {
+  for (const path of [
+    "/",
+    "/listing/yaoko",
+    "/listing/fuji",
+    "/fuji-reader/pdf.min.mjs",
+    "/fuji-reader/pdf.worker.min.mjs",
+  ]) {
+    const response = await request(`https://${host}${path}`, {
+      method: "GET",
+      redirect: "manual",
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
     });
-    writeFileSync(capsulePath, capsule, { flag: "wx", mode: 0o600 });
-    return "MATCH: ACCESS_BACKUP_SEALED";
+    await response.body?.cancel();
+    const location = new URL(response.headers.get("location"));
+    checked(
+      [302, 303, 307, 308].includes(response.status) &&
+        location.protocol === "https:" &&
+        location.hostname.endsWith(".cloudflareaccess.com") &&
+        location.pathname.startsWith("/cdn-cgi/access/login/"),
+    );
   }
-  return applyAccess(cf, before.raw, head.raw, {
-    reference: env.REFERENCE,
-    capsule: readFileSync(capsulePath),
-    confirmMain,
-  });
+}
+
+function credentials(env) {
+  return (
+    env.GITHUB_REPOSITORY === repo &&
+    env.GITHUB_REPOSITORY_ID === "1505105855" &&
+    env.GITHUB_REF === "refs/heads/main" &&
+    env.GITHUB_REF_PROTECTED === "true" &&
+    env.GITHUB_RUN_ATTEMPT === "1" &&
+    /^[a-f0-9]{40}$/.test(env.GITHUB_SHA) &&
+    /^[1-9]\d{0,19}$/.test(env.GITHUB_RUN_ID) &&
+    /^[a-f0-9]{32}$/.test(env.ACCESS_ACCOUNT_ID) &&
+    typeof env.CLOUDFLARE_API_TOKEN === "string" &&
+    /^\S{24,512}$/.test(env.CLOUDFLARE_API_TOKEN)
+  );
+}
+
+// Only fixed stage names may leave the audit. Never print API bodies or addresses.
+export async function checkAccess(
+  env,
+  trustedRaw,
+  proposedRaw,
+  request = fetch,
+  onFailure,
+) {
+  const progress = { stage: "CONTEXT" };
+  try {
+    checked(credentials(env));
+    const trusted = parseDeclaration(trustedRaw);
+    const proposed = parseDeclaration(proposedRaw);
+    checked(
+      trusted.google_idp_selector === proposed.google_idp_selector &&
+        trusted.precedence === proposed.precedence,
+    );
+    const acceptedIncludes = memberCheck(env.ACCESS_ALLOWED_EMAILS_JSON);
+    progress.stage = "WORKER";
+    const meta = await lookup(env, request);
+    checked(meta.host === host);
+    progress.stage = "AUDIT_INPUT";
+    await audit(
+      { ...env, WORKER_PROOF: meta.proof },
+      {
+        ...proposed,
+        hostname: host,
+        worker_id: meta.tag,
+        acceptedIncludes,
+        confirmGoogleIdp: (id) =>
+          googleSelector(env.ACCESS_ACCOUNT_ID, id) ===
+          trusted.google_idp_selector,
+      },
+      request,
+      progress,
+    );
+    progress.stage = "PUBLIC_LOGIN";
+    await checkLogin(request);
+    return { status: "MATCH: DECLARED" };
+  } catch {
+    onFailure?.(progress.stage);
+    return { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" };
+  }
+}
+
+function declarations() {
+  const { GITHUB_EVENT_NAME, GITHUB_SHA, GITHUB_EVENT_PATH } = process.env;
+  const path = "infra/access/access.json";
+  const git = (...args) =>
+    execFileSync("git", args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  checked(
+    hex(GITHUB_SHA, 40) && git("rev-parse", "HEAD").trim() === GITHUB_SHA,
+  );
+  const [mode, file] = process.argv.slice(2);
+  const current = readFileSync(path, "utf8");
+  if (mode === "pr") {
+    checked(GITHUB_EVENT_NAME === "workflow_run" && process.argv.length === 4);
+    return [current, readFileSync(file, "utf8")];
+  }
+  checked(
+    mode === "main" &&
+      GITHUB_EVENT_NAME === "push" &&
+      process.argv.length === 3,
+  );
+  const { before } = JSON.parse(readFileSync(GITHUB_EVENT_PATH, "utf8"));
+  checked(hex(before, 40) && before !== GITHUB_SHA);
+  git("merge-base", "--is-ancestor", before, GITHUB_SHA);
+  return [git("show", `${before}:${path}`), current];
 }
 
 if (import.meta.main) {
   try {
-    const result = await main();
-    console.log(result);
-    process.exitCode = result.startsWith("STOP:") ? 1 : 0;
+    const [trusted, proposed] = declarations();
+    const result = await checkAccess(
+      process.env,
+      trusted,
+      proposed,
+      fetch,
+      (stage) => console.error(`Access check stopped at ${stage}`),
+    );
+    console.log(result.status);
+    process.exitCode = result.status === "MATCH: DECLARED" ? 0 : 1;
   } catch {
-    console.error("STOP: ACCESS_RECONCILE_CONTEXT");
+    console.error("STOP: ACCESS_AUDIT_CONTEXT");
     process.exitCode = 1;
   }
 }

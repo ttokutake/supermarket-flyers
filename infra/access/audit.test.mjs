@@ -1,45 +1,27 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { workerPreserveDraft } from "./application-payload.mjs";
 import {
-  applyAccess,
+  checkAccess,
   googleSelector,
-  planAccess,
-  stageAccess,
-  threeWay,
-} from "./reconcile.mjs";
-import { parseDeclaration, previousDeclaration } from "./run-declaration.mjs";
+  parseDeclaration,
+} from "./run-declaration.mjs";
 import { lookup, verified } from "./worker.mjs";
 
 const id = (n) => `00000000-0000-4000-8000-00000000000${n}`;
 
 test("CI validates the checked-in Access declaration with the workflow parser", () => {
   const raw = readFileSync(new URL("./access.json", import.meta.url), "utf8");
-  const head = parseDeclaration(raw);
   const declared = JSON.parse(raw);
-  assert.equal(head.selector, declared.google_idp_selector);
-  assert.equal(
-    Object.hasOwn(JSON.parse(head.raw), "google_idp_selector"),
-    false,
-  );
-  assert.deepEqual(previousDeclaration(head.raw, head), head);
-  assert.deepEqual(previousDeclaration(raw, head), head);
-  assert.throws(() =>
-    previousDeclaration(
-      head.raw.replace(
-        /"app_hours": \d+/,
-        declared.app_hours === 24 ? '"app_hours": 48' : '"app_hours": 24',
-      ),
-      head,
-    ),
-  );
+  assert.deepEqual(parseDeclaration(raw), declared);
   const duplicateVersion = `{\n  "version": 1,${raw.slice(1)}`;
   assert.deepEqual(JSON.parse(duplicateVersion), declared);
   const edited = (patch) =>
     `${JSON.stringify({ ...declared, ...patch }, null, 2)}\n`;
   for (const text of [
-    head.raw,
+    edited({ email_aliases: ["owner"] }),
+    edited({ auto_redirect: false }),
+    edited({ email_aliases: ["owner", "partner", "guest"] }),
     JSON.stringify(declared),
     duplicateVersion,
     edited({ google_idp_selector: "invalid" }),
@@ -57,6 +39,7 @@ test("Google selector matches the basketball-news fixture for the same account a
   );
 });
 
+const partnerEmail = "partner@example.test";
 const ownerEmail = "demo@example.org";
 const runContext = {
   GITHUB_RUN_ID: "123",
@@ -141,32 +124,17 @@ test("disabled, unexpected or unavailable Worker cannot issue proof", async () =
     await assert.rejects(proof({ ...metadata, ...change }));
 });
 
-function reconcileFixture() {
+function fixture() {
   const hostname = "supermarket-flyers.tadatoshi-tokutake.workers.dev";
-  const expected = {
-    application_id: id(1),
-    policy_id: id(2),
-    google_idp_id: id(3),
-    app_name: "demo",
-    policy_name: "single",
-    worker_id: metadata.id,
-    hostname,
-    path: "/",
-    auto_redirect: true,
-    precedence: 1,
-    session_duration: "24h",
-  };
+  const expected = { hostname, policy_id: id(2), google_idp_id: id(3) };
   const env = {
     ...runContext,
     ACCESS_ACCOUNT_ID: "a".repeat(32),
-    ACCESS_ALLOWED_EMAILS_JSON: JSON.stringify([ownerEmail]),
+    ACCESS_ALLOWED_EMAILS_JSON: JSON.stringify([ownerEmail, partnerEmail]),
     GITHUB_REPOSITORY: "ttokutake/supermarket-flyers",
     GITHUB_REF: "refs/heads/main",
     GITHUB_REF_PROTECTED: "true",
-    GITHUB_EVENT_NAME: "push",
-    GITHUB_BEFORE: "d".repeat(40),
     GITHUB_REPOSITORY_ID: "1505105855",
-    ACCESS_GOOGLE_IDP_SELECTOR: googleSelector("a".repeat(32), id(3)),
     CLOUDFLARE_API_TOKEN: "fake-example-cloudflare-secret-at-least-24",
   };
   const app = {
@@ -187,7 +155,7 @@ function reconcileFixture() {
     decision: "allow",
     reusable: true,
     app_count: 1,
-    include: [{ email: { email: ownerEmail } }],
+    include: [ownerEmail, partnerEmail].map((email) => ({ email: { email } })),
     require: [{ login_method: { id: expected.google_idp_id } }],
     exclude: [],
   };
@@ -201,12 +169,22 @@ function reconcileFixture() {
   };
   const requests = [];
   async function request(url, options = {}) {
-    requests.push([url, options.method ?? "GET"]);
+    requests.push([url, options.method]);
+    assert.equal(options.method, "GET");
+    assert.equal(options.body, undefined);
     const u = new URL(url);
     if (u.hostname === hostname) {
       assert.equal(options.redirect, "manual");
       assert.equal(options.headers, undefined);
-      assert.ok(["/", "/listing/yaoko"].includes(u.pathname));
+      assert.ok(
+        [
+          "/",
+          "/listing/yaoko",
+          "/listing/fuji",
+          "/fuji-reader/pdf.min.mjs",
+          "/fuji-reader/pdf.worker.min.mjs",
+        ].includes(u.pathname),
+      );
       return {
         status: 302,
         headers: new Headers({
@@ -235,15 +213,6 @@ function reconcileFixture() {
     else if (u.pathname.endsWith(`/apps/${id(1)}`)) value = f.app;
     else if (u.pathname.endsWith(`/policies/${id(2)}`)) value = f.policy;
     else assert.fail("unexpected endpoint");
-    if (options.method === "PUT") {
-      const patch = JSON.parse(options.body);
-      assert.ok(!("uid" in patch) && !("id" in patch));
-      assert.equal(value, f.app);
-      assert.equal(patch.allowed_idps[0], id(3));
-      assert.deepEqual(patch.destinations, f.app.destinations);
-      assert.equal(patch.policies[0].id, f.policy.id);
-      value.session_duration = patch.session_duration;
-    }
     return {
       status: 200,
       json: () => ({
@@ -261,11 +230,13 @@ function reconcileFixture() {
     version: 1,
     worker: "supermarket-flyers",
     path: "/",
-    admission: "owner-google-only",
+    admission: "google-email-allowlist",
     precedence: 1,
     auto_redirect: true,
     app_hours: 24,
     policy_hours: 24,
+    email_aliases: ["owner", "partner"],
+    google_idp_selector: googleSelector(env.ACCESS_ACCOUNT_ID, id(3)),
   };
   const raw = (d) => `${JSON.stringify(d, null, 2)}\n`;
   return Object.assign(f, { requests, request, baseline, raw });
@@ -277,7 +248,7 @@ test("failed reads only report a fixed stage, with no response data", async () =
     ["LIST_READ", 500],
     ["WORKER_BINDING", 200],
   ]) {
-    const f = reconcileFixture();
+    const f = fixture();
     const base = f.raw(f.baseline);
     addPeer(f).destinations[0].worker_id = "invalid";
     const reports = [];
@@ -291,10 +262,10 @@ test("failed reads only report a fixed stage, with no response data", async () =
             },
           }
         : f.request(url, opts);
-    const plan = await planAccess(f.env, base, base, request, (label) =>
+    const result = await checkAccess(f.env, base, base, request, (label) =>
       reports.push(label),
     );
-    assert.deepEqual(plan, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
+    assert.deepEqual(result, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
     assert.deepEqual(reports, [stage]);
     assert.ok(f.requests.every(([, method]) => method === "GET"));
   }
@@ -305,12 +276,11 @@ test("optional page metadata can be absent only with a verified total", async ()
     { total_count: 1 },
     { page: 1, per_page: 50, count: 1, total_count: 1 },
   ]) {
-    const f = reconcileFixture();
+    const f = fixture();
     f.info = info;
     const base = f.raw(f.baseline);
-    assert.deepEqual(await planAccess(f.env, base, base, f.request), {
+    assert.deepEqual(await checkAccess(f.env, base, base, f.request), {
       status: "MATCH: DECLARED",
-      field: null,
     });
     assert.ok(f.requests.every(([, method]) => method === "GET"));
   }
@@ -334,7 +304,7 @@ test("without a total, only an empty and consistent second page proves completen
     [false, { result: {} }],
     [false, null],
   ]) {
-    const f = reconcileFixture();
+    const f = fixture();
     f.info = undefined;
     let reads = 0;
     const request = (url, opts) => {
@@ -348,7 +318,7 @@ test("without a total, only an empty and consistent second page proves completen
       };
     };
     const base = f.raw(f.baseline);
-    const result = await planAccess(f.env, base, base, request);
+    const result = await checkAccess(f.env, base, base, request);
     assert.equal(reads, 1);
     assert.equal(
       result.status,
@@ -357,7 +327,7 @@ test("without a total, only an empty and consistent second page proves completen
   }
 });
 
-test("partial pages and contradictory metadata stop the plan", async () => {
+test("partial pages and contradictory metadata stop the audit", async () => {
   for (const info of [
     null,
     [],
@@ -370,18 +340,14 @@ test("partial pages and contradictory metadata stop the plan", async () => {
     { total_count: 1, per_page: 1 },
     { total_count: 1, page: null },
   ]) {
-    const f = reconcileFixture();
+    const f = fixture();
     f.info = info;
     const base = f.raw(f.baseline);
     const reports = [];
-    const plan = await planAccess(
-      f.env,
-      base,
-      f.raw({ ...f.baseline, app_hours: 23 }),
-      f.request,
-      (stage) => reports.push(stage),
+    const result = await checkAccess(f.env, base, base, f.request, (stage) =>
+      reports.push(stage),
     );
-    assert.deepEqual(plan, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
+    assert.deepEqual(result, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
     assert.match(reports[0], /^LIST_PAGINATION$/);
     assert.ok(f.requests.every(([, method]) => method === "GET"));
   }
@@ -400,13 +366,13 @@ function addPeer(f) {
 }
 
 test("a separate Worker-only app leaves the verified target unchanged", async () => {
-  const f = reconcileFixture();
+  const f = fixture();
   const base = f.raw(f.baseline);
-  const before = await planAccess(f.env, base, base, f.request);
-  assert.deepEqual(before, { status: "MATCH: DECLARED", field: null });
+  const before = await checkAccess(f.env, base, base, f.request);
+  assert.deepEqual(before, { status: "MATCH: DECLARED" });
   const calls = f.requests.splice(0);
   addPeer(f);
-  assert.deepEqual(await planAccess(f.env, base, base, f.request), before);
+  assert.deepEqual(await checkAccess(f.env, base, base, f.request), before);
   assert.deepEqual(f.requests, calls);
   assert.ok(f.requests.every(([, method]) => method === "GET"));
 });
@@ -470,17 +436,39 @@ for (const [name, mutate] of Object.entries({
   },
 })) {
   test(`stop on ambiguous Worker inventory: ${name}`, async () => {
-    const f = reconcileFixture();
+    const f = fixture();
     mutate(addPeer(f), f);
     const base = f.raw(f.baseline);
-    const change = f.raw({ ...f.baseline, app_hours: 23 });
-    const plan = await planAccess(f.env, base, change, f.request);
-    assert.deepEqual(plan, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
+    const result = await checkAccess(f.env, base, base, f.request);
+    assert.deepEqual(result, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
     assert.ok(f.requests.every(([, method]) => method === "GET"));
   });
 }
 
 for (const [name, mutate] of Object.entries({
+  "missing policy member": (f) => {
+    f.policy.include.pop();
+  },
+  "duplicate policy member": (f) => {
+    f.policy.include[1] = f.policy.include[0];
+  },
+  "redirect disabled": (f) => {
+    f.app.auto_redirect_to_identity = false;
+  },
+  "different policy ID in detail": (f) => {
+    f.apps[0] = structuredClone(f.app);
+    f.app.policies[0].id = id(4);
+  },
+  "wrong policy returned": (f) => {
+    f.policy.id = id(4);
+  },
+  "different Google IdP with matching login rule": (f) => {
+    f.app.allowed_idps = [id(4)];
+    f.policy.require = [{ login_method: { id: id(4) } }];
+  },
+  "unexpected policy link timestamp": (f) => {
+    f.app.policies[0].updated_at = "2026-02-30T10:00:00Z";
+  },
   "ambiguous Worker binding": (f) => {
     f.apps.push({ ...f.app, id: id(5) });
     f.info.count = f.info.total_count = f.apps.length;
@@ -616,10 +604,10 @@ for (const [name, mutate] of Object.entries({
   },
 })) {
   test(name, async () => {
-    const f = reconcileFixture();
+    const f = fixture();
     mutate(f);
     const base = f.raw(f.baseline);
-    const result = await planAccess(f.env, base, base, f.request);
+    const result = await checkAccess(f.env, base, base, f.request);
     assert.match(result.status, /^STOP:/);
     assert.ok(f.requests.every(([, method]) => method === "GET"));
   });
@@ -649,20 +637,20 @@ test("only the Flyers app may use the policy", async () => {
       delete f.usage.cross_account;
     },
   ]) {
-    const f = reconcileFixture();
+    const f = fixture();
     mutate(f);
-    const plan = await planAccess(
+    const result = await checkAccess(
       f.env,
       f.raw(f.baseline),
-      f.raw({ ...f.baseline, policy_hours: 12 }),
+      f.raw(f.baseline),
       f.request,
     );
-    assert.deepEqual(plan, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
+    assert.deepEqual(result, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
     assert.ok(f.requests.every(([, method]) => method === "GET"));
   }
 });
 
-test("Access app and policy read failures remain distinguishable and never authorize a write", async () => {
+test("Access app and policy read failures remain distinguishable without leaking details", async () => {
   for (const [path, expected] of [
     ["/access/apps?", "LIST_READ_DENIED"],
     [`/policies/${id(2)}/usage`, "POLICY_USAGE_READ_DENIED"],
@@ -670,77 +658,19 @@ test("Access app and policy read failures remain distinguishable and never autho
     [`/apps/${id(1)}`, "APP_DETAILS_DENIED"],
     [null, "LIST_EMPTY"],
   ]) {
-    const f = reconcileFixture();
+    const f = fixture();
     if (!path) f.apps.length = 0;
     const stages = [];
     const request = (url, opts) =>
       path && url.includes(path) ? { status: 403 } : f.request(url, opts);
     const base = f.raw(f.baseline);
-    const result = await planAccess(f.env, base, base, request, (s) =>
+    const result = await checkAccess(f.env, base, base, request, (s) =>
       stages.push(s),
     );
     assert.deepEqual(stages, [expected]);
     assert.deepEqual(result, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
     assert.ok(f.requests.every(([, method]) => method === "GET"));
   }
-});
-
-test("the policy is read-only and only the Flyers app can be written", async () => {
-  const f = reconcileFixture();
-  const base = f.raw(f.baseline);
-  assert.deepEqual(await planAccess(f.env, base, base, f.request), {
-    status: "MATCH: DECLARED",
-    field: null,
-  });
-  const changed = f.raw({ ...f.baseline, policy_hours: 25 });
-  assert.deepEqual(await planAccess(f.env, base, changed, f.request), {
-    status: "STOP: SHARED_POLICY_OWNER",
-  });
-  f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify([
-    ownerEmail,
-    "guest@example.test",
-  ]);
-  const members = f.raw({
-    ...f.baseline,
-    admission: "google-email-allowlist",
-    email_aliases: ["guest", "owner"],
-  });
-  assert.deepEqual(await planAccess(f.env, base, members, f.request), {
-    status: "STOP: SHARED_POLICY_OWNER",
-  });
-  const owner = structuredClone(f.policy.include);
-  f.policy.include.push({ email: { email: "guest@example.test" } });
-  assert.deepEqual(await planAccess(f.env, base, members, f.request), {
-    status: "MATCH: DECLARED",
-    field: null,
-  });
-  f.policy.include = owner;
-  f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify([ownerEmail]);
-  f.policy.session_duration = "25h";
-  assert.deepEqual(await planAccess(f.env, base, changed, f.request), {
-    status: "MATCH: DECLARED",
-    field: null,
-  });
-  f.policy.session_duration = "24h";
-  assert.ok(f.requests.every(([, method]) => method === "GET"));
-  const desired = f.raw({ ...f.baseline, app_hours: 23 });
-  const { reference } = await planAccess(f.env, base, desired, f.request);
-  const capsule = await stageAccess(f.env, base, desired, {
-    reference,
-    request: f.request,
-  });
-  assert.equal(
-    await applyAccess(f.env, base, desired, {
-      reference,
-      capsule,
-      request: f.request,
-      confirmMain: async () => {},
-    }),
-    "MATCH: ACCESS_DECLARED_APPLIED",
-  );
-  const writes = f.requests.filter(([, method]) => method !== "GET");
-  assert.equal(writes.length, 1);
-  assert.ok(writes[0][0].endsWith(`/apps/${id(1)}`));
 });
 
 test("read failures stop at the failed GET without exposing API details", async () => {
@@ -754,382 +684,167 @@ test("read failures stop at the failed GET without exposing API details", async 
       throw new Error("private");
     },
   ]) {
-    const f = reconcileFixture();
+    const f = fixture();
     const base = f.raw(f.baseline);
     const methods = [];
-    const plan = await planAccess(f.env, base, base, (url, options) => {
+    const result = await checkAccess(f.env, base, base, (url, options) => {
       methods.push(options.method);
       return methods.length === 2 ? failure() : f.request(url, options);
     });
-    assert.deepEqual(plan, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
+    assert.deepEqual(result, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
     assert.deepEqual(methods, ["GET", "GET"]);
   }
 });
 
-test("Worker draft omits only validated embedded policy timestamps", async () => {
-  const f = reconcileFixture();
-  const link = f.app.policies[0];
-  link.created_at = "2026-12-16T23:20:00.123456789Z";
-  link.updated_at = "2026-12-17T08:20:01+09:00";
-  const draft = workerPreserveDraft(
-    f.app,
-    f.app,
-    f.expected,
-    f.env.ACCESS_ACCOUNT_ID,
-    f.policy,
-  );
-  assert.deepEqual(draft?.policies, [
-    { id: f.policy.id, precedence: f.expected.precedence },
-  ]);
-  for (const invalid of ["2026-02-30T10:00:00Z", "2026-12-16", null]) {
-    link.updated_at = invalid;
-    const notes = [];
-    assert.equal(
-      workerPreserveDraft(
-        f.app,
-        f.app,
-        f.expected,
-        f.env.ACCESS_ACCOUNT_ID,
-        f.policy,
-        (reason) => notes.push(reason),
-      ),
-      null,
-    );
-    assert.match(notes[0], /POLICY_LINK_TIMESTAMP/);
-  }
-});
-
-test("Access PR accepts an allowed change's base or proposed value; all other fields must equal base", async () => {
-  const { baseline: b } = reconcileFixture();
-  const d = { ...b, app_hours: 12 };
-  assert.equal(threeWay(b, d, b).field, "app_hours");
-  assert.equal(threeWay(b, d, d).status, "MATCH: DECLARED");
-  assert.equal(
-    threeWay(b, d, { ...b, app_hours: 13 }).status,
-    "STOP: BASE_DRIFT",
-  );
-  assert.equal(
-    threeWay(b, d, { ...d, policy_hours: 12 }).status,
-    "STOP: BASE_DRIFT",
-  );
-  assert.equal(
-    threeWay(b, d, { ...d, auto_redirect: false }).status,
-    "STOP: ACCESS_CONDITION_DRIFT",
-  );
-  assert.equal(
-    threeWay(b, { ...d, policy_hours: 12 }, b).status,
-    "STOP: MULTI_TARGET",
-  );
-  assert.equal(
-    threeWay(b, { ...d, app_hours: 48 }, b).status,
-    "PLAN: DURATION_CHANGE",
-  );
-});
-
-test("declaration changes and Git reversions preserve every other writable field", async () => {
-  const f = reconcileFixture();
-  const original = f.raw(f.baseline);
-  const changed = f.raw({ ...f.baseline, app_hours: 12 });
-  for (const [base, desired, duration] of [
-    [original, changed, "12h"],
-    [changed, original, "24h"],
-  ]) {
-    const { status, reference } = await planAccess(
-      f.env,
-      base,
-      desired,
-      f.request,
-    );
-    assert.equal(status, "PLAN: DURATION_CHANGE");
-    const capsule = await stageAccess(f.env, base, desired, {
-      reference,
-      request: f.request,
-    });
-    assert.ok(Buffer.isBuffer(capsule));
-    assert.ok(!capsule.includes(ownerEmail));
-    assert.ok(f.requests.every(([, method]) => method === "GET"));
-    const { id: target, ...body } = f.app;
-    let sent;
-    const result = await applyAccess(f.env, base, desired, {
-      reference,
-      capsule,
-      confirmMain: async () => {},
-      request: async (url, options) => {
-        if (options.method === "PUT")
-          sent = [url.split("/").at(-1), JSON.parse(options.body)];
-        return f.request(url, options);
-      },
-    });
-    assert.equal(result, "MATCH: ACCESS_DECLARED_APPLIED");
-    assert.deepEqual(sent, [target, { ...body, session_duration: duration }]);
-    assert.equal(f.requests.filter(([, method]) => method === "PUT").length, 1);
-    assert.deepEqual(
-      f.requests
-        .filter(([url]) => url.startsWith(`https://${f.expected.hostname}`))
-        .map(([url]) => new URL(url).pathname),
-      ["/", "/listing/yaoko", "/", "/listing/yaoko", "/", "/listing/yaoko"],
-    );
-    assert.equal(
-      (await planAccess(f.env, base, desired, f.request)).status,
-      "MATCH: DECLARED",
-    );
-    f.requests.length = 0;
-  }
-});
-
-test("failed public redirect, stale main or changed app state blocks the write", async () => {
-  const f = reconcileFixture();
-  const base = f.raw(f.baseline);
-  const desired = f.raw({ ...f.baseline, app_hours: 12 });
-  const { reference } = await planAccess(f.env, base, desired, f.request);
-  const capsule = await stageAccess(f.env, base, desired, {
-    reference,
-    request: f.request,
-  });
-  for (const path of ["/", "/listing/yaoko"]) {
-    const request = (url, options) =>
-      new URL(url).pathname === path
-        ? { status: 200, headers: new Headers() }
-        : f.request(url, options);
-    await assert.rejects(
-      stageAccess(f.env, base, desired, { reference, request }),
-    );
-    assert.equal(
-      await applyAccess(f.env, base, desired, {
-        reference,
-        capsule,
-        request,
-        confirmMain: async () => {},
-      }),
-      "STOP: ACCESS_WRITE_PREFLIGHT",
-    );
-  }
-  const opts = {
-    reference,
-    capsule,
-    request: f.request,
-    confirmMain: async () => {
-      throw new Error("stale");
-    },
-  };
-  assert.equal(
-    await applyAccess(f.env, base, desired, opts),
-    "STOP: ACCESS_WRITE_PREFLIGHT",
-  );
-  f.app.tags.push("different");
-  assert.equal(
-    await applyAccess(f.env, base, desired, {
-      ...opts,
-      confirmMain: async () => {},
-    }),
-    "STOP: ACCESS_WRITE_PREFLIGHT",
-  );
-  assert.ok(f.requests.every(([, method]) => method === "GET"));
-});
-
-test("unexpected readback stops after one PUT", async () => {
-  const f = reconcileFixture();
-  const base = f.raw(f.baseline);
-  const desired = f.raw({ ...f.baseline, app_hours: 12 });
-  const { reference } = await planAccess(f.env, base, desired, f.request);
-  const capsule = await stageAccess(f.env, base, desired, {
-    reference,
-    request: f.request,
-  });
-  const status = await applyAccess(f.env, base, desired, {
-    reference,
-    capsule,
-    confirmMain: async () => {},
-    request: async (url, options) => {
-      const response = await f.request(url, options);
-      if (options.method === "PUT") f.app.tags.push("different");
-      return response;
-    },
-  });
-  assert.equal(status, "STOP: POST_WRITE_DRIFT");
-  assert.equal(f.requests.filter(([, method]) => method === "PUT").length, 1);
-});
-
-test("redirection, IdP, stale state, a different unmanaged lifetime and no authority cannot trigger a PUT", async () => {
-  const f = reconcileFixture();
-  const base = f.raw(f.baseline);
-  const desired = f.raw({ ...f.baseline, app_hours: 12 });
-  const planned = await planAccess(f.env, base, desired, f.request);
-  const opts = {
-    capsule: await stageAccess(f.env, base, desired, {
-      reference: planned.reference,
-      request: f.request,
-    }),
-    reference: planned.reference,
-    request: f.request,
-    confirmMain: async () => {},
-  };
-  for (const event of [
-    "pull_request",
-    "workflow_run",
-    "schedule",
-    "workflow_dispatch",
-  ]) {
-    assert.equal(
-      await applyAccess(
-        { ...f.env, GITHUB_EVENT_NAME: event },
-        base,
-        desired,
-        opts,
-      ),
-      "STOP: ACCESS_WRITE_PREFLIGHT",
-    );
-  }
-  assert.equal(
-    (
-      await planAccess(
-        { ...f.env, ACCESS_GOOGLE_IDP_SELECTOR: "f".repeat(64) },
-        base,
-        desired,
-        f.request,
-      )
-    ).status,
-    "STOP: ACCESS_SCOPE_OR_SCHEMA",
-  );
-  const tampered = Buffer.from(opts.capsule);
-  tampered[100] ^= 1;
-  assert.equal(
-    await applyAccess(f.env, base, desired, { ...opts, capsule: tampered }),
-    "STOP: ACCESS_WRITE_PREFLIGHT",
-  );
-  assert.equal(
-    await applyAccess({ ...f.env, GITHUB_RUN_ID: "888" }, base, desired, opts),
-    "STOP: ACCESS_WRITE_PREFLIGHT",
-  );
-  f.policy.session_duration = "13h";
-  assert.equal(
-    await applyAccess(f.env, base, desired, opts),
-    "STOP: BASE_DRIFT",
-  );
-  assert.ok(f.requests.every(([, method]) => method === "GET"));
-});
-
-test("an uncertain response is followed by GET only, with no blind retry", async () => {
-  const f = reconcileFixture();
-  const base = f.raw(f.baseline);
-  const desired = f.raw({ ...f.baseline, app_hours: 12 });
-  const planned = await planAccess(f.env, base, desired, f.request);
-  const request = async (url, options) => {
-    const observed = await f.request(url, options);
-    if (options?.method === "PUT") throw new Error();
-    return observed;
-  };
-  const result = await applyAccess(f.env, base, desired, {
-    reference: planned.reference,
-    request,
-    confirmMain: async () => {},
-    capsule: await stageAccess(f.env, base, desired, {
-      reference: planned.reference,
-      request: f.request,
-    }),
-  });
-  assert.equal(result, "STOP: WRITE_UNCERTAIN_STATE_MATCHES");
-  assert.equal(f.requests.filter(([, method]) => method === "PUT").length, 1);
-});
-
-test("Single-member declarations require exactly one matching address", async () => {
-  const f = reconcileFixture();
-  const before = f.raw(f.baseline);
-  const explicit = f.raw({
-    ...f.baseline,
-    admission: "google-email-allowlist",
-    email_aliases: ["owner"],
-  });
-  for (const desired of [before, explicit]) {
-    assert.deepEqual(await planAccess(f.env, before, desired, f.request), {
-      status: "MATCH: DECLARED",
-      field: null,
-    });
-  }
-  for (const addresses of [
-    [ownerEmail.toUpperCase()],
-    [ownerEmail, "other@example.test"],
-    [ownerEmail, ownerEmail],
-  ]) {
-    f.policy.include = addresses.map((email) => ({ email: { email } }));
-    assert.match(
-      (await planAccess(f.env, before, before, f.request)).status,
-      /^STOP:/,
-    );
-  }
-  assert.ok(f.requests.every(([, method]) => method === "GET"));
-});
-
-test("Both addition and removal reject missing, malformed and legacy registrations", async () => {
-  const f = reconcileFixture();
-  const owner = f.raw(f.baseline);
-  const expanded = f.raw({
-    ...f.baseline,
-    admission: "google-email-allowlist",
-    email_aliases: ["guest", "owner"],
-  });
-  for (const value of [
+test("the declared two members are required exactly, regardless of order", async () => {
+  const f = fixture();
+  const raw = f.raw(f.baseline);
+  const run = () => checkAccess(f.env, raw, raw, f.request);
+  for (const bad of [
     undefined,
     "",
     "{",
     "null",
     "[]",
     "{}",
-    JSON.stringify([["guest", "guest@example.test"]]),
-    JSON.stringify([
-      ["owner", ownerEmail],
-      ["guest", "guest@example.test"],
-    ]),
-    JSON.stringify([ownerEmail, null]),
-    JSON.stringify([ownerEmail, ownerEmail]),
+    ...[
+      [ownerEmail],
+      [ownerEmail, partnerEmail, "guest@example.test"],
+      [ownerEmail, ownerEmail],
+      [ownerEmail, ownerEmail.toUpperCase()],
+      [ownerEmail, "*@example.test"],
+      [ownerEmail, null],
+      [ownerEmail, ["partner", partnerEmail]],
+    ].map((x) => JSON.stringify(x)),
   ]) {
-    f.env.ACCESS_ALLOWED_EMAILS_JSON = value;
-    for (const [base, desired] of [
-      [owner, expanded],
-      [expanded, owner],
-    ]) {
-      assert.match(
-        (await planAccess(f.env, base, desired, f.request)).status,
-        /^STOP:/,
-      );
-    }
+    f.env.ACCESS_ALLOWED_EMAILS_JSON = bad;
+    assert.match((await run()).status, /^STOP:/);
+  }
+  assert.equal(f.requests.length, 0);
+  f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify([
+    ownerEmail,
+    "other@example.test",
+  ]);
+  assert.match((await run()).status, /^STOP:/);
+  f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify([partnerEmail, ownerEmail]);
+  assert.equal((await run()).status, "MATCH: DECLARED");
+});
+
+test("a proposal cannot replace the trusted identity or precedence", async () => {
+  const f = fixture();
+  for (const patch of [
+    { google_idp_selector: "0".repeat(64) },
+    { precedence: 2 },
+    { auto_redirect: false },
+  ]) {
+    const result = await checkAccess(
+      f.env,
+      f.raw(f.baseline),
+      f.raw({ ...f.baseline, ...patch }),
+      f.request,
+    );
+    assert.match(result.status, /^STOP:/);
   }
   assert.equal(f.requests.length, 0);
 });
 
-test("Flat email list matches exactly the declared members without a separate owner secret", async () => {
-  const f = reconcileFixture();
-  const declared = f.raw({
-    ...f.baseline,
-    admission: "google-email-allowlist",
-    email_aliases: ["owner", "partner"],
-  });
-  const owner = ownerEmail;
-  const partner = "partner@example.test";
-  f.policy.include.push({ email: { email: partner } });
-  const plan = (addresses) => {
-    f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify(addresses);
-    return planAccess(f.env, declared, declared, f.request);
-  };
-  for (const invalid of [
-    [owner],
-    [owner, partner, "extra@example.test"],
-    [owner, owner.toUpperCase()],
-    [owner, "*@example.test"],
-    [owner, ["partner", partner]],
+test("both live durations must equal the proposed values without planning any changes", async () => {
+  for (const [key, object, stage] of [
+    ["app_hours", "app", "APP_DURATION"],
+    ["policy_hours", "policy", "POLICY_DURATION"],
   ]) {
-    assert.match((await plan(invalid)).status, /^STOP:/);
+    const f = fixture();
+    const base = f.raw(f.baseline);
+    const changed = f.raw({ ...f.baseline, [key]: 25 });
+    const stages = [];
+    const run = (raw) =>
+      checkAccess(f.env, base, raw, f.request, (s) => stages.push(s));
+    assert.match((await run(changed)).status, /^STOP:/);
+    f[object].session_duration = "25h";
+    assert.match((await run(base)).status, /^STOP:/);
+    assert.deepEqual(stages, [stage, stage]);
+    assert.equal((await run(changed)).status, "MATCH: DECLARED");
+    assert.ok(f.requests.every(([, method]) => method === "GET"));
+  }
+});
+
+test("expanded reusable policy and validated timestamps are accepted", async () => {
+  const f = fixture();
+  Object.assign(f.app.policies[0], f.policy, {
+    account_id: f.env.ACCESS_ACCOUNT_ID,
+    created_at: "2026-12-16T23:20:00.123456789Z",
+    updated_at: "2026-12-17T08:20:01+09:00",
+  });
+  const raw = f.raw(f.baseline);
+  assert.equal(
+    (await checkAccess(f.env, raw, raw, f.request)).status,
+    "MATCH: DECLARED",
+  );
+});
+
+test("every audit request is a GET with no body, including failures at each endpoint", async () => {
+  const f = fixture();
+  const raw = f.raw(f.baseline);
+  const run = (send) => checkAccess(f.env, raw, raw, send);
+  assert.equal((await run(f.request)).status, "MATCH: DECLARED");
+  const calls = f.requests.slice();
+  assert.equal(calls.length, 10);
+  assert.ok(calls.every(([, method]) => method === "GET"));
+  for (const [index] of calls.entries()) {
+    const all = [];
+    const result = await run((url, opts) => {
+      all.push([url, opts.method, opts.body]);
+      if (all.length === index + 1)
+        return { status: 403, headers: new Headers() };
+      return f.request(url, opts);
+    });
+    assert.match(result.status, /^STOP:/);
+    assert.deepEqual(
+      all,
+      calls.slice(0, index + 1).map(([url]) => [url, "GET", undefined]),
+    );
+  }
+});
+
+test("fail closed on public content or a non-Access redirect without sending credentials", async () => {
+  const f = fixture();
+  const raw = f.raw(f.baseline);
+  for (const [status, location] of [
+    [200, "https://example.cloudflareaccess.com/cdn-cgi/access/login/check"],
+    [302, "https://example.invalid/cdn-cgi/access/login/check"],
+    [302, "https://example.cloudflareaccess.com/other"],
+  ]) {
+    const stages = [];
+    const result = await checkAccess(
+      f.env,
+      raw,
+      raw,
+      (url, opts) => {
+        if (!url.endsWith("/listing/fuji")) return f.request(url, opts);
+        assert.equal(opts.headers, undefined);
+        assert.equal(opts.redirect, "manual");
+        return { status, headers: new Headers({ location }) };
+      },
+      (stage) => stages.push(stage),
+    );
+    assert.deepEqual(stages, ["PUBLIC_LOGIN"]);
+    assert.match(result.status, /^STOP:/);
+  }
+});
+
+test("missing token or untrusted run never starts a request", async () => {
+  const f = fixture();
+  const raw = f.raw(f.baseline);
+  for (const patch of [
+    { CLOUDFLARE_API_TOKEN: "" },
+    { GITHUB_REF_PROTECTED: "false" },
+    { GITHUB_RUN_ATTEMPT: "2" },
+    { GITHUB_REPOSITORY_ID: "1" },
+  ]) {
+    assert.match(
+      (await checkAccess({ ...f.env, ...patch }, raw, raw, f.request)).status,
+      /^STOP:/,
+    );
   }
   assert.equal(f.requests.length, 0);
-  assert.match((await plan([owner, "other@example.test"])).status, /^STOP:/);
-  for (const list of [
-    [owner, partner],
-    [partner, owner],
-  ]) {
-    assert.deepEqual(await plan(list), {
-      status: "MATCH: DECLARED",
-      field: null,
-    });
-  }
-  assert.ok(f.requests.every(([, method]) => method === "GET"));
 });

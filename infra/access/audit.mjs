@@ -1,9 +1,12 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import {
+  checkAppShape,
+  checked,
+  checkPolicyShape,
+  checkSameOptions,
   knownWorkerShape,
-  workerPreserveDraft,
-} from "./application-payload.mjs";
-import { checked } from "./preserve.mjs";
+  seconds,
+} from "./validation.mjs";
 import { verified } from "./worker.mjs";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -82,6 +85,8 @@ function unrelated(app, e, account, workerIds) {
 
 function checkBinding(app, policy, e, env) {
   const binding = one(app.policies);
+  checked(binding);
+  checkAppShape(app, binding, policy, env.ACCESS_ACCOUNT_ID);
   checked(
     app.id === e.application_id &&
       app.name === e.app_name &&
@@ -92,7 +97,7 @@ function checkBinding(app, policy, e, env) {
       app.session_duration === e.session_duration &&
       (app.options_preflight_bypass === undefined ||
         app.options_preflight_bypass === false) &&
-      binding?.id === e.policy_id &&
+      binding.id === e.policy_id &&
       binding.precedence === e.precedence &&
       [binding, policy].every((p) =>
         [
@@ -215,6 +220,7 @@ export async function audit(env, input, request, progress = {}) {
   progress.stage = "POLICY_READ";
   const { result: policy } = await get(`policies/${policyId}`);
   progress.stage = "POLICY_RULES";
+  checkPolicyShape(policy);
   checked(
     policy.id === policyId &&
       text(policy.name, /^\S.{0,254}$/) &&
@@ -262,7 +268,9 @@ export async function audit(env, input, request, progress = {}) {
   const { result: app } = await get(`apps/${listed.id}`);
   checkBinding(listed, policy, expected, env);
   checkBinding(app, policy, expected, env);
-  const appBody = workerPreserveDraft(listed, app, expected, account, policy);
-  checked(appBody);
-  return { policy, expected, listed, app, appBody };
+  checkSameOptions(listed, app);
+  progress.stage = "APP_DURATION";
+  checked(seconds(app.session_duration) === input.app_hours * 3600);
+  progress.stage = "POLICY_DURATION";
+  checked(seconds(policy.session_duration) === input.policy_hours * 3600);
 }
