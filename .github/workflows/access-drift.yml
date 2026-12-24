@@ -1,4 +1,4 @@
-name: Production Builds drift
+name: Production Access drift
 on:
   workflow_run:
     workflows: [CI]
@@ -25,7 +25,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          DIRECT: ${{ vars.FLYERS_DIRECT_DEPLOY == 'enabled' }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
@@ -34,26 +33,10 @@ jobs:
             -f state=open -f base=main -f "head=${GITHUB_REPOSITORY%%/*}:$HEAD_BRANCH" \
             | jq -e --arg head "$HEAD_SHA" --arg repo "$GITHUB_REPOSITORY" \
               '[.[] | select(.head.sha == $head and .head.repo.full_name == $repo and .base.repo.full_name == $repo and .base.ref == "main")] | length == 1' >/dev/null
-          paths=(infra/access/access.json)
-          if [[ "$DIRECT" != true ]]; then paths+=(infra/workers-builds/workers-builds.json); fi
-          for path in "${paths[@]}"; do
-            file="$RUNNER_TEMP/proposal-${path##*/}"
-            gh api "repos/$GITHUB_REPOSITORY/contents/$path" --method GET \
-              -f "ref=$HEAD_SHA" -H "Accept: application/vnd.github.raw+json" > "$file"
-            test "$(wc -c < "$file")" -le 16384
-          done
-      - name: Verify and mask Worker identity before checking the Environment variable
-        if: vars.FLYERS_DIRECT_DEPLOY != 'enabled'
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_BUILDS_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
-        run: node infra/workers-builds/inspect-workers-builds.mjs --mask-worker
-      - run: node infra/workers-builds/check-workers-builds.mjs --proposal "$RUNNER_TEMP/proposal-workers-builds.json"
-        if: vars.FLYERS_DIRECT_DEPLOY != 'enabled'
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_WORKER_TAG: ${{ vars.CLOUDFLARE_WORKER_TAG == env.VERIFIED_TAG && env.VERIFIED_TAG || 'invalid' }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+          file="$RUNNER_TEMP/proposal-access.json"
+          gh api "repos/$GITHUB_REPOSITORY/contents/infra/access/access.json" --method GET \
+            -f "ref=$HEAD_SHA" -H "Accept: application/vnd.github.raw+json" > "$file"
+          test "$(wc -c < "$file")" -le 1024
       - name: Check declared Access settings
         run: node infra/access/run-declaration.mjs pr "$RUNNER_TEMP/proposal-access.json"
         env:
@@ -80,4 +63,5 @@ jobs:
           [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
           state=failure
           if [[ "$RESULT" == success ]]; then state=success; fi
+          # Preserve the existing status context for Access checks.
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state="$state" -f context="Workers Builds / production drift" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent

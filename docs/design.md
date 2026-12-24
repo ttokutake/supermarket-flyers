@@ -31,4 +31,4 @@
 
 ## 本番配信
 
-[Workers Builds と Access](access.md) にビルドと認証の確認方法をまとめています。Worker は HTML、静的ファイル、掲載情報、PDF のすべてで `ctx.access` を確認します。
+[直接配信と Access](access.md) にビルドと認証の確認方法をまとめています。Worker は HTML、静的ファイル、掲載情報、PDF のすべてで `ctx.access` を確認します。
