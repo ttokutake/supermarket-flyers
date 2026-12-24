@@ -3,15 +3,70 @@ on:
   workflow_run:
     workflows: [CI]
     types: [completed]
+  schedule:
+    - cron: "17 22 * * *" # 07:17 JST
 permissions: {}
+# Serialize the whole read/write cycle, including daily invalidation.
+concurrency:
+  group: flyers-access-status
+  queue: max
+
 jobs:
-  drift:
-    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository
+  pending:
+    if: >-
+      github.repository == 'ttokutake/supermarket-flyers' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.run_attempt == '1' &&
+      (github.event_name == 'schedule' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+      statuses: write
+    outputs:
+      heads: ${{ steps.open.outputs.heads }}
+    steps:
+      - name: Invalidate previous results before reading production
+        id: open
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != schedule ]]; then
+            [[ "$TARGET" =~ ^[a-f0-9]{40}$ ]]
+          fi
+          heads=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" |
+            jq -sc --arg repo "$GITHUB_REPOSITORY" --arg target "$TARGET" '
+              [.[][] | select(.head.repo.full_name == $repo) | .head.sha |
+               select($target == "" or . == $target)] | unique')
+          echo "heads=$heads" >> "$GITHUB_OUTPUT"
+          failed=0
+          for sha in $(jq -r '.[]' <<<"$heads"); do
+            [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+            for attempt in 1 2 3; do
+              if gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=pending \
+                -f context="Workers Builds / production drift" \
+                -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent; then
+                break
+              fi
+              if [[ "$attempt" == 3 ]]; then failed=1; else sleep 3; fi
+            done
+          done
+          exit "$failed"
+
+  drift:
+    needs: pending
+    if: github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: cloudflare-read
     permissions:
       contents: read
-      pull-requests: read
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
+      main: ${{ steps.check.outputs.main }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -21,47 +76,66 @@ jobs:
         with:
           node-version: "26"
           package-manager-cache: false
-      - name: Read the PR declaration without checking out PR code
+      - name: Read only the declaration at each immutable PR head
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEADS: ${{ needs.pending.outputs.heads }}
         run: |
-          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
-          test -n "$HEAD_BRANCH"
-          gh api "repos/$GITHUB_REPOSITORY/pulls" --method GET \
-            -f state=open -f base=main -f "head=${GITHUB_REPOSITORY%%/*}:$HEAD_BRANCH" \
-            | jq -e --arg head "$HEAD_SHA" --arg repo "$GITHUB_REPOSITORY" \
-              '[.[] | select(.head.sha == $head and .head.repo.full_name == $repo and .base.repo.full_name == $repo and .base.ref == "main")] | length == 1' >/dev/null
-          file="$RUNNER_TEMP/proposal-access.json"
-          gh api "repos/$GITHUB_REPOSITORY/contents/infra/access/access.json" --method GET \
-            -f "ref=$HEAD_SHA" -H "Accept: application/vnd.github.raw+json" > "$file"
-          test "$(wc -c < "$file")" -le 1024
-      - name: Check declared Access settings
-        run: node infra/access/run-declaration.mjs pr "$RUNNER_TEMP/proposal-access.json"
+          for sha in $(jq -r '.[]' <<<"$HEADS"); do
+            [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+            file="$RUNNER_TEMP/$sha.json"
+            if gh api "repos/$GITHUB_REPOSITORY/contents/infra/access/access.json?ref=$sha" \
+              -H "Accept: application/vnd.github.raw+json" > "$file.tmp" && test "$(wc -c < "$file.tmp")" -le 1024; then
+              mv "$file.tmp" "$file"
+            fi
+          done
+      - name: Compare each declaration with production
+        id: check
+        run: node infra/access/run-declaration.mjs review
         env:
+          HEADS: ${{ needs.pending.outputs.heads }}
           ACCESS_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           ACCESS_ALLOWED_EMAILS_JSON: ${{ secrets.ACCESS_ALLOWED_EMAILS_JSON }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
-      - name: Confirm checked main is still current
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: test "$(git rev-parse HEAD)" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+
   report:
-    if: always() && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository
-    needs: drift
+    if: "!cancelled() && github.run_attempt == '1' && needs.pending.result == 'success'"
+    needs: [pending, drift]
     runs-on: ubuntu-latest
     permissions:
+      contents: read
+      pull-requests: read
       statuses: write
     steps:
-      - name: Record result on PR head
+      - name: Record only fresh per-head results
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEADS: ${{ needs.pending.outputs.heads }}
           RESULT: ${{ needs.drift.result }}
+          PASSED: ${{ needs.drift.outputs.passed }}
+          MAIN: ${{ needs.drift.outputs.main }}
         run: |
-          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
-          state=failure
-          if [[ "$RESULT" == success ]]; then state=success; fi
-          # Preserve the existing status context for Access checks.
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state="$state" -f context="Workers Builds / production drift" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          open=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" |
+            jq -sc --arg repo "$GITHUB_REPOSITORY" '[.[][] | select(.head.repo.full_name == $repo) | .head.sha]')
+          failed=0
+          if [[ "$RESULT" == success ]]; then
+            jq -e 'type == "array"' <<<"${PASSED:-null}" >/dev/null
+          fi
+          for sha in $(jq -r '.[]' <<<"$HEADS"); do
+            [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+            jq -e --arg sha "$sha" 'index($sha) != null' <<<"$open" >/dev/null || continue
+            state=failure
+            if [[ "$RESULT" == success ]] && jq -e --arg sha "$sha" 'type == "array" and index($sha) != null' <<<"${PASSED:-null}" >/dev/null; then
+              state=success
+            elif [[ "$GITHUB_EVENT_NAME" != schedule ]]; then
+              failed=1
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" \
+              -f context="Workers Builds / production drift" \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent || failed=1
+          done
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then test "$MAIN" = match; fi
+          test "$RESULT" = success
+          test "$failed" = 0

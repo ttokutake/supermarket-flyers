@@ -5,6 +5,7 @@ import {
   checkAccess,
   googleSelector,
   parseDeclaration,
+  review,
 } from "./run-declaration.mjs";
 import { lookup, verified } from "./worker.mjs";
 
@@ -241,6 +242,67 @@ function fixture() {
   const raw = (d) => `${JSON.stringify(d, null, 2)}\n`;
   return Object.assign(f, { requests, request, baseline, raw });
 }
+
+test("daily results invalidate ordinary heads and admit only independently verified repairs", async () => {
+  const f = fixture();
+  const original = f.raw(f.baseline);
+  const repair = f.raw({ ...f.baseline, app_hours: 25 });
+  const ordinary = "1".repeat(40);
+  const fix = "2".repeat(40);
+  const daily = {
+    ...f.env,
+    GITHUB_EVENT_NAME: "schedule",
+    HEADS: JSON.stringify([ordinary, fix, "3".repeat(40)]),
+  };
+  const read = (sha) =>
+    new Map([
+      [ordinary, original],
+      [fix, repair],
+    ]).get(sha);
+  const run = (request = f.request) => review(daily, original, read, request);
+  assert.deepEqual(await run(), { main: "match", passed: [ordinary] });
+  f.app.session_duration = "25h";
+  assert.deepEqual(await run(), { main: "APP_DURATION", passed: [fix] });
+  const denied = () => ({ status: 403 });
+  assert.deepEqual(await run(denied), {
+    main: "WORKER_READ_DENIED",
+    passed: [],
+  });
+  const exposed = (url, opts) =>
+    url.endsWith("/listing/fuji")
+      ? { status: 200, headers: new Headers() }
+      : f.request(url, opts);
+  assert.deepEqual((await run(exposed)).passed, []);
+  f.app.session_duration = "24h";
+  assert.deepEqual(await run(exposed), { main: "PUBLIC_LOGIN", passed: [] });
+  assert.deepEqual(await run(), { main: "match", passed: [ordinary] });
+});
+
+test("a PR needs its own declaration and trusted event, even after a passing daily audit", async () => {
+  const f = fixture();
+  const current = f.raw(f.baseline);
+  const sha = "a".repeat(40);
+  const env = {
+    ...f.env,
+    GITHUB_EVENT_NAME: "workflow_run",
+    HEADS: JSON.stringify([sha]),
+  };
+  const run = (patch, raw = current) =>
+    review({ ...env, ...patch }, current, () => raw, f.request);
+  for (const patch of [
+    { GITHUB_EVENT_NAME: "push" },
+    { GITHUB_RUN_ATTEMPT: "2" },
+    { GITHUB_REF_PROTECTED: "false" },
+    { HEADS: JSON.stringify([sha, "b".repeat(40)]) },
+    { HEADS: '["../file"]' },
+  ])
+    await assert.rejects(run(patch));
+  assert.deepEqual((await run({}, null)).passed, []);
+  assert.deepEqual((await run({}, "invalid")).passed, []);
+  assert.equal(f.requests.length, 0);
+  assert.deepEqual((await run({})).passed, [sha]);
+  assert.equal(f.requests.length, 10);
+});
 
 test("failed reads only report a fixed stage, with no response data", async () => {
   for (const [stage, status] of [
@@ -650,8 +712,9 @@ test("only the Flyers app may use the policy", async () => {
   }
 });
 
-test("Access app and policy read failures remain distinguishable without leaking details", async () => {
+test("Worker, Access app and policy read failures remain distinguishable without leaking details", async () => {
   for (const [path, expected] of [
+    ["/workers/workers/", "WORKER_READ_DENIED"],
     ["/access/apps?", "LIST_READ_DENIED"],
     [`/policies/${id(2)}/usage`, "POLICY_USAGE_READ_DENIED"],
     [`/policies/${id(2)}`, "POLICY_READ_DENIED"],
@@ -746,6 +809,18 @@ test("a proposal cannot replace the trusted identity or precedence", async () =>
     assert.match(result.status, /^STOP:/);
   }
   assert.equal(f.requests.length, 0);
+});
+
+test("a member mismatch reports only its stage", async () => {
+  const f = fixture();
+  f.policy.include[1].email.email = "other@example.test";
+  const raw = f.raw(f.baseline);
+  const stages = [];
+  const result = await checkAccess(f.env, raw, raw, f.request, (stage) =>
+    stages.push(stage),
+  );
+  assert.deepEqual(stages, ["POLICY_MEMBERS"]);
+  assert.deepEqual(result, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
 });
 
 test("both live durations must equal the proposed values without planning any changes", async () => {
