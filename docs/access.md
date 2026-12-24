@@ -8,13 +8,33 @@
 
 ```sh
 pnpm build
-pnpm --package=wrangler@4.176.0 dlx wrangler deploy --dry-run --outdir .worker/dry-run
+export RUNNER_TEMP="$(mktemp -d)" WRANGLER_SEND_METRICS=false
+export WRANGLER_PACKAGE="$RUNNER_TEMP/cli/node_modules/wrangler/package.json"
+npm install --prefix "$RUNNER_TEMP/cli" --ignore-scripts --min-release-age=3 --no-audit --no-fund wrangler@4.176.0
+cli="$RUNNER_TEMP/cli/node_modules/.bin/wrangler"
+"$cli" deploy --config wrangler.jsonc --dry-run --outdir "$RUNNER_TEMP/bundle"
+mkdir "$RUNNER_TEMP/release"
+cp "$RUNNER_TEMP/bundle/index.js" wrangler.jsonc "$RUNNER_TEMP/release/"
+(cd "$RUNNER_TEMP/release" && "$cli" deploy index.js --config wrangler.jsonc --no-bundle --dry-run --outdir "$RUNNER_TEMP/verify" && cmp index.js "$RUNNER_TEMP/verify/index.js")
+pnpm exec playwright install chromium
+pnpm test:e2e
 node --test infra/workers-builds/check-workers-builds.test.mjs infra/access/audit.test.mjs
 ```
 
 - [Workers Builds の宣言](../infra/workers-builds/workers-builds.json) は main のビルドを `pnpm run build`、デプロイを `npx wrangler deploy` に指定します。非本番ブランチのビルドは `previews_enabled: false` で停止します。公開プレビュー URL とは別の設定です。ビルド変数とデプロイトークンは対象外です。
 - `infra/package-worker.mjs` は Vite の出力と PDF.js を `.worker/index.mjs` にまとめます。[Cloudflare の静的アセットルーター](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) は `ctx.access` を引き継がないため、HTML・画像・スクリプトも Worker 内で認証します。
 - [Wrangler](../wrangler.jsonc) は既存の workers.dev ホストを維持し、プレビューと追加ルートは無効です。全経路で `ctx.access` がなければ403を返します。富士ガーデンは認証後、アプリからの同一オリジンの POST に限り、掲載期間内の公式 PDF を検証して配信します。紙面を取得できない場合は公式 PDF または浦和コルソの新着へのリンクを表示します。
+
+## 直接配信への切替と復旧
+
+[CI](../.github/workflows/ci.yml) の `e2e` は Worker を1回バンドルし、`--no-bundle` のドライランとバイト単位で比較します。workerd で実行した JS の SHA-256 と、JS・設定の両方のチェックサムを検証します。切替後の保護された main への初回 push 実行だけが2ファイルを1日保存します。`publish` はチェックアウトせず、同じ実行の成果物を照合してから `--no-bundle` で配信します。同じ SHA の CodeQL が成功しない場合、main が進んだ場合、Cloudflare のビルドチェックがある場合、再実行の場合は配信しません。
+
+1. ほかのマージを止め、PR の `verify`、CodeQL、`Workers Builds / production drift` の成功と、2人の Access 設定の一致を確認します。現在の配信バージョン、Builds の連携先・宣言9項目・変数とトークンの復元方法を控えます。
+2. main 専用の `cloudflare-production` に `CLOUDFLARE_DEPLOY_TOKEN` を用意します。既存の適切な登録があればそのまま使います。[アカウント所有のトークン](https://developers.cloudflare.com/workers/authorization/) に Individual Workers の `supermarket-flyers` のみ Editor を付与します。Routes、DNS、Access、他の Worker の権限は不要です。既存の `CLOUDFLARE_ACCOUNT_ID` を再利用します。
+3. 切替の承認後、チラシの Workers Builds だけを切断し、待機中・実行中のビルドがないことを確認します。Repository Variable `FLYERS_DIRECT_DEPLOY` を `enabled` にしてから移行 PR をマージします。変数だけでは Cloudflare の自動ビルドを止められません。
+4. main の `publish` と Access 照合、配信先のバージョン・SHA、未ログインの HTML・PDF.js・PDF の拒否を確認します。PR の照合名は維持し、切替後は Builds 固有の照合と更新だけを止めます。復旧期間中は Builds の宣言とツールを残します。
+
+失敗したらマージを止め、変数を解除して、開始済みの配信が終了したことを確認します。配信済みなら必要に応じて Cloudflare で直前の正常版に戻します。以前の設定で Builds を再接続し、照合と未ログイン拒否を再確認します。Access は切断しません。再配信は修正 PR を経た新しい main で行います。
 
 ## 設定変更と復旧
 

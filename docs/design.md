@@ -25,6 +25,7 @@
 ## 検証と依存管理
 
 - [CI](../.github/workflows/ci.yml) は PR と main で実行します。`checks` が Biome、Knip、型検査、Vitest、設定宣言と模擬 API のテストを、`e2e` がビルドと Chromium の動作を確認します。両方の成功を `verify` が判定します。
+- [最終 Worker の検証](../e2e/worker.spec.ts) は、Vite preview の検証と同じジョブで Wrangler 付属の workerd を使います。未認証の HTML、PDF.js、PDF は 403 で拒否します。認証済みのテストだけに模擬 Access と固定日時を渡し、公式サイトの応答を架空の紙面に置き換えます。空の POST、日本語指定、アプリ名、初回 200 と再表示 204 の描画、期限切れ時の公式リンクを確認します。実際の掲載状況には依存しません。[ローカルの実行手順](access.md#ビルドと配信) で検証用のツールを準備します。
 - PR では依存関係の変更を検査し、重大度 high 以上の脆弱性を含む追加を止めます。[CodeQL](../.github/workflows/codeql.yml) は JavaScript・TypeScript と Actions を解析します。
 - [Renovate](../renovate.json) と [pnpm](../pnpm-workspace.yaml) は通常の npm 更新で公開から3日待ちます。Renovate の脆弱性修正は待機の対象外です。自動マージには GitHub App の対象登録とリポジトリでの自動マージ許可が必要です。
 

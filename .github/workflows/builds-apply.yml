@@ -12,25 +12,8 @@ concurrency:
   group: production-workers-builds-apply
   cancel-in-progress: false
 jobs:
-  declaration:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      configured: ${{ steps.inspect.outputs.configured }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - id: inspect
-        run: |
-          configured=$(jq -r 'if .expected == null then false else true end' infra/workers-builds/workers-builds.json)
-          echo "configured=$configured" >> "$GITHUB_OUTPUT"
-          if [[ "$configured" == false ]]; then echo "No baseline. Live check skipped."; fi
   plan:
-    needs: declaration
-    if: github.ref == 'refs/heads/main' && github.ref_protected && needs.declaration.outputs.configured == 'true'
+    if: github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-latest
     environment: cloudflare-read
     outputs:
@@ -48,12 +31,14 @@ jobs:
           node-version: "26"
           package-manager-cache: false
       - name: Verify the Worker tag from the read Environment
+        if: vars.FLYERS_DIRECT_DEPLOY != 'enabled'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_WORKER_TAG: ${{ vars.CLOUDFLARE_WORKER_TAG }}
           CLOUDFLARE_BUILDS_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
         run: node infra/workers-builds/inspect-workers-builds.mjs --verify-plan-worker
       - id: plan
+        if: vars.FLYERS_DIRECT_DEPLOY != 'enabled'
         env:
           BUILDS_BEFORE_SHA: ${{ github.event.before }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -96,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
       - name: Recheck, apply changed Builds fields and verify
-        if: needs.plan.outputs.drift == 'true'
+        if: vars.FLYERS_DIRECT_DEPLOY != 'enabled' && needs.plan.outputs.drift == 'true'
         run: node infra/workers-builds/check-workers-builds.mjs --apply
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ needs.plan.outputs.account }}
