@@ -12,9 +12,13 @@ type Assets = Record<
 // An untrusted hint can only suppress a body to its own caller. Never use it
 // for authorization, to select a URL, or as content for another request.
 async function fuji(req: Request, headers: Headers, signal: AbortSignal) {
-  const issue = await fujiIssue(signal);
+  const issue = await fujiIssue(
+    signal,
+    req.headers.get("X-Flyer-Period") ?? undefined,
+  );
   headers.set("X-Flyer-Source", issue.pdf);
   headers.set("X-Flyer-Period", issue.period);
+  headers.set("X-Flyer-Periods", issue.periods);
   const version = req.headers.get("X-Flyer-Version");
   const hint = req.headers.get("X-Flyer-Hint") ?? "";
   const match = /^([a-f0-9]{64}):(\d{1,8}):(\d{13}):(\d{13})$/.exec(hint);

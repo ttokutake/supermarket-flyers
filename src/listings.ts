@@ -66,7 +66,7 @@ const datePattern =
 function jst(now: Date) {
   return new Date(now.getTime() + 9 * 3600000);
 }
-export function period(text: string, now: Date) {
+export function period(text: string, now: Date, posted?: string) {
   const m = text.normalize("NFKC").match(datePattern);
   if (!m) return;
   const [sm, sd, em, ed] = [+m[1], +m[2], +(m[3] || m[1]), +m[4]];
@@ -86,8 +86,15 @@ export function period(text: string, now: Date) {
       end - start > 62 * day
     )
       continue;
-    if (start <= today && today <= end)
+    // Corso omits the year. Resolve it near the posting date so a past
+    // sale cannot reappear as next year's preview.
+    if (
+      posted ? Math.abs(start - Date.parse(posted)) > 182 * day : start > today
+    )
+      continue;
+    if (today <= end)
       return {
+        upcoming: start > today,
         label: `${sm}/${sd}〜${em}/${ed}`,
         days: (end - start) / day + 1,
         endsAt: end + day - 9 * 3600000,
@@ -158,29 +165,37 @@ export function inageya(html: string, now: Date): Listing {
 }
 
 // Only the dated news entry and its own PDF link, never adjacent promotions.
-export function fujiArticle(html: string, now: Date) {
+export function fujiArticle(html: string, now: Date, selected?: string) {
+  const entries = [];
   for (const [, posted, tag, title] of html.matchAll(
     /<p class="date">掲載日：(\d{4}-\d\d-\d\d)(?:<span[^>]*>[^<]*<\/span>)?\s*<\/p>\s*<h4>\s*(<a\s[^>]*>)\s*(富士ガーデンチラシ[^<]+)<\/a>/gi,
   )) {
     const age = now.getTime() - Date.parse(`${posted}T00:00:00+09:00`);
     if (!(age >= 0 && age < 90 * day)) continue;
     const url = attribute(tag, "href");
-    const valid = period(title, now);
+    const valid = period(title, now, posted);
     if (
       valid &&
       /^https:\/\/urawa-corso\.com\/shop\/item_news\.jsp\?id=\d+&shopid=90100&inc=0$/.test(
         url,
       )
     )
-      return {
+      entries.push({
+        upcoming: valid.upcoming,
         url,
         title: title.trim(),
         period: valid.label,
         posted,
         endsAt: valid.endsAt,
-      };
+      });
   }
-  throw Error("No current article");
+  // Keep Corso order within each group. A client can only select a listed period.
+  entries.sort((a, b) => Number(a.upcoming) - Number(b.upcoming));
+  const entry =
+    entries.find((e) => encodeURIComponent(e.period) === selected) ??
+    entries[0];
+  if (!entry) throw Error("No current article");
+  return { ...entry, periods: [...new Set(entries.map((e) => e.period))] };
 }
 export function fujiLink(
   html: string,

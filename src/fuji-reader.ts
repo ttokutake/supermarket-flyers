@@ -32,7 +32,11 @@ export function forgetFuji() {
   clearTimeout(expiry);
   displayed = undefined;
 }
-export async function fetchFuji(signal: AbortSignal, refresh: boolean) {
+export async function fetchFuji(
+  signal: AbortSignal,
+  refresh: boolean,
+  period?: string,
+) {
   const send = (version?: string) =>
     fetch("/listing/fuji", {
       signal,
@@ -41,6 +45,7 @@ export async function fetchFuji(signal: AbortSignal, refresh: boolean) {
       method: "POST",
       headers: {
         "X-Flyer-View": "fuji",
+        ...(period ? { "X-Flyer-Period": period } : {}),
         ...(refresh ? { "X-Flyer-Refresh": "1" } : {}),
         ...(version ? { "X-Flyer-Version": version } : {}),
         ...(version && displayed?.hint
