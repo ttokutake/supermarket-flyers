@@ -129,3 +129,43 @@ test("いなげやは店舗ページが案内する有効なスマホ版に限�
   );
   expect(verticalViewer(`${url}&url=bad`)).toBe(false);
 });
+
+test("富士は掲載済みの予告も選べ、販売終了の翌日には除外する", () => {
+  const item = (id: number, dates: string, posted = "2026-12-25") =>
+    `<p class="date">掲載日：${posted}<span class="ico_new">NEW</span></p>
+    <h4><a href="https://urawa-corso.com/shop/item_news.jsp?id=${id}&shopid=90100&inc=0">富士ガーデンチラシ(${dates}）</a></h4>`;
+  const preview = item(1, "12/29～12/31");
+  const today = new Date("2026-12-26T23:53:00+09:00");
+  expect(fujiArticle(preview, today).period).toBe("12/29〜12/31");
+  const both = preview + item(2, "12/25～12/28") + item(3, "12/20～12/24");
+  expect(fujiArticle(both, today)).toMatchObject({
+    period: "12/25〜12/28",
+    periods: ["12/25〜12/28", "12/29〜12/31"],
+  });
+  expect(
+    fujiArticle(both, today, encodeURIComponent("12/29〜12/31")).period,
+  ).toBe("12/29〜12/31");
+  expect(fujiArticle(both, today, "https://other.invalid").period).toBe(
+    "12/25〜12/28",
+  );
+  expect(() =>
+    fujiArticle(preview, new Date("2026-12-24T14:59:59.999Z")),
+  ).toThrow();
+  expect(fujiArticle(preview, new Date("2026-12-24T15:00:00Z")).endsAt).toBe(
+    Date.parse("2026-12-31T15:00:00Z"),
+  );
+  expect(
+    fujiArticle(preview, new Date("2026-12-31T14:59:59.999Z")).period,
+  ).toBe("12/29〜12/31");
+  expect(() =>
+    fujiArticle(preview, new Date("2026-12-31T15:00:00Z")),
+  ).toThrow();
+  for (const dates of ["12/30～1/3", "1/1～1/3"]) {
+    expect(fujiArticle(item(4, dates), today).endsAt).toBe(
+      Date.parse("2027-01-03T15:00:00Z"),
+    );
+    expect(() =>
+      fujiArticle(item(4, dates), new Date("2027-01-03T15:00:00Z")),
+    ).toThrow();
+  }
+});

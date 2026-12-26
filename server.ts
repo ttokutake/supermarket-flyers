@@ -17,10 +17,15 @@ async function serveFuji(
   signal: AbortSignal,
   refresh: boolean,
   clientVersion: string | undefined,
+  selected: string | undefined,
 ) {
   signal.throwIfAborted();
   if (refresh) clearFuji();
-  const { pdf, key, period, endsAt } = await fujiIssue(signal);
+  const { pdf, key, period, periods, endsAt } = await fujiIssue(
+    signal,
+    selected,
+  );
+  res.setHeader("X-Flyer-Periods", periods);
   res.setHeader("X-Flyer-Source", pdf);
   res.setHeader("X-Flyer-Period", period);
   let paper: Paper;
@@ -127,6 +132,9 @@ export async function listings(
           req.headers["x-flyer-refresh"] === "1",
           typeof req.headers["x-flyer-version"] === "string"
             ? req.headers["x-flyer-version"]
+            : undefined,
+          typeof req.headers["x-flyer-period"] === "string"
+            ? req.headers["x-flyer-period"]
             : undefined,
         ),
       );

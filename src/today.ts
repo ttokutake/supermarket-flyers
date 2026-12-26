@@ -261,7 +261,7 @@ function day() {
   );
 }
 let lastDay = "";
-async function show(index: number, refresh = false) {
+async function show(index: number, refresh = false, selected?: string) {
   controller.abort();
   controller = new AbortController();
   clearTimeout(timer);
@@ -300,7 +300,7 @@ async function show(index: number, refresh = false) {
   }
   try {
     if (id === "fuji") {
-      const response = await fetchFuji(signal, refresh);
+      const response = await fetchFuji(signal, refresh, selected);
       if (signal.aborted) return;
       const problem = response.headers.get("X-Flyer-Error") ?? "";
       const pdf = response.headers.get("x-flyer-source");
@@ -321,7 +321,24 @@ async function show(index: number, refresh = false) {
       }
       official.href = go.href = pdf;
       official.firstChild?.replaceWith(document.createTextNode("公式PDF"));
-      origin.textContent = `${origins.fuji} ・ ${decodeURIComponent(response.headers.get("x-flyer-period") ?? "")}`;
+      const period = response.headers.get("X-Flyer-Period") ?? "";
+      const periods = response.headers.get("X-Flyer-Periods")?.split(",");
+      if (periods && periods.length > 1) {
+        const select = document.createElement("select");
+        select.setAttribute("aria-label", "チラシの期間");
+        for (const value of periods)
+          select.add(
+            new Option(
+              decodeURIComponent(value),
+              value,
+              false,
+              value === period,
+            ),
+          );
+        select.onchange = () => show(index, false, select.value);
+        origin.replaceChildren(origins.fuji, " ", select);
+      } else
+        origin.textContent = `${origins.fuji} ・ ${decodeURIComponent(period)}`;
       try {
         if (
           !response.ok ||
@@ -379,7 +396,8 @@ async function show(index: number, refresh = false) {
       );
   }
 }
-btn("refresh").onclick = () => show(active, true);
+btn("refresh").onclick = () =>
+  show(active, true, origin.querySelector("select")?.value);
 window.addEventListener("hashchange", () => show(selectedIndex(location.hash)));
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden) return;

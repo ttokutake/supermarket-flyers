@@ -52,6 +52,8 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
     height: "2in",
     printBackground: true,
   });
+  const preview = article.replace("id=1&", "id=2&");
+  const future = "富士ガーデンチラシ(12/29～12/31）";
   let expired = false;
   const requests: string[] = [];
   const outboundService = async (req: Request) => {
@@ -68,14 +70,17 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
       ? "富士ガーデンチラシ(12/19～12/23）"
       : "富士ガーデンチラシ(12/19～12/24）";
     const html = { headers: { "Content-Type": "text/html" } };
+    const next = expired
+      ? ""
+      : `${date}<h4><a href="${preview}">${future}</a></h4>`;
     if (req.url === sources.fuji)
       return new Reply(
-        `${date}<h4><a href="${article}">${title}</a></h4>`,
+        `${next}${date}<h4><a href="${article}">${title}</a></h4>`,
         html,
       );
-    if (req.url === article)
+    if (req.url === article || req.url === preview)
       return new Reply(
-        `<article class="shopnewsitem cat1 main item">${date}<h4>${title}</h4><a href="${pdf}">PDF</a></article>`,
+        `<article class="shopnewsitem cat1 main item">${date}<h4>${req.url === article ? title : future}</h4><a href="${pdf}">PDF</a></article>`,
         html,
       );
     if (req.url === pdf)
@@ -207,10 +212,14 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
       });
     });
     const canvas = page.locator("#view canvas");
+    const select = page.getByLabel("チラシの期間");
+    await page.goto(`${origin}/#fuji`);
+    await expect(canvas).toBeVisible();
+    await expect(select).toHaveValue(encodeURIComponent("12/19〜12/24"));
     for (const status of [200, 204, 503]) {
       expired = status === 503;
       const pending = page.waitForResponse(`${origin}/listing/fuji`);
-      if (status === 200) await page.goto(`${origin}/#fuji`);
+      if (status === 200) await select.selectOption({ label: "12/29〜12/31" });
       else await page.locator("#refresh").click();
       const res = await pending;
       expect(res.status()).toBe(status);
@@ -219,6 +228,7 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
         await expect(page.locator("#go")).toHaveAttribute("href", sources.fuji);
         await expect(canvas).toHaveCount(0);
       } else {
+        await expect(select).toHaveValue(encodeURIComponent("12/29〜12/31"));
         expect(res.headers()["x-flyer-source"]).toBe(pdf);
         await expect(canvas).toBeVisible();
         expect(
@@ -236,7 +246,10 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
       article,
       pdf,
       sources.fuji,
-      article,
+      preview,
+      pdf,
+      sources.fuji,
+      preview,
       pdf,
       sources.fuji,
     ]);
