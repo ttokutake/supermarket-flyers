@@ -28,7 +28,24 @@ let displayed: DisplayedPaper | undefined;
 let renderer: InstanceType<Reader["PDFWorker"]> | undefined;
 let idle: number | undefined;
 let expiry: number | undefined;
+// One detached first page. Never reuse it without a matching 204.
+let parked: { canvas: HTMLCanvasElement; until: number } | undefined;
+let release: number | undefined;
+function discardPage() {
+  clearTimeout(release);
+  if (parked) {
+    parked.canvas.oncontextlost = null;
+    parked.canvas.width = 0;
+  }
+  parked = undefined;
+}
+function midnight() {
+  return (
+    Math.floor((Date.now() + 9 * 3600000) / 86400000) * 86400000 + 15 * 3600000
+  );
+}
 export function forgetFuji() {
+  discardPage();
   clearTimeout(expiry);
   displayed = undefined;
 }
@@ -57,15 +74,19 @@ export async function fetchFuji(
   const response = await send(displayed?.version);
   signal.throwIfAborted();
   const saved = displayed;
-  forgetFuji();
-  if (response.status !== 204) return response;
+  if (response.status !== 204) {
+    forgetFuji();
+    return response;
+  }
   if (
     !saved ||
     saved.until <= Date.now() ||
+    !(Number(response.headers.get("X-Flyer-Reuse-Until")) > Date.now()) ||
     response.headers.get("X-Flyer-Version") !== saved.version ||
     Number(response.headers.get("X-Flyer-Size")) !== saved.blob.size
   ) {
     // A tab can lose its in-memory copy while the server checks the issue.
+    forgetFuji();
     return send();
   }
   const headers = new Headers(response.headers);
@@ -110,7 +131,22 @@ export async function openFuji(response: Response, signal: AbortSignal) {
     stopAtErrors: true,
     maxImageSize: 48000000,
   });
+  const dayEnd = midnight();
+  let front: HTMLCanvasElement | undefined;
   const close = () => {
+    if (front?.isConnected && displayed && displayed.version === version) {
+      const until = Math.min(displayed.until, dayEnd, Date.now() + 30_000);
+      if (
+        until > Date.now() &&
+        front.width * front.height * 4 <= 34 * 1024 * 1024
+      ) {
+        front.remove();
+        front.oncontextlost = discardPage;
+        parked = { canvas: front, until };
+        release = window.setTimeout(discardPage, until - Date.now());
+      }
+    }
+    front = undefined;
     candidate = undefined;
     void task.destroy().catch(() => {});
     idle = window.setTimeout(() => {
@@ -124,36 +160,56 @@ export async function openFuji(response: Response, signal: AbortSignal) {
     if (doc.numPages < 1 || doc.numPages > 12) throw Error();
     return {
       length: doc.numPages,
+      takeFirst() {
+        if (!candidate) return;
+        const ctx = parked?.canvas.getContext("2d");
+        if (
+          parked &&
+          parked.until > Date.now() &&
+          candidate.until > Date.now() &&
+          displayed?.version === candidate.version &&
+          ctx &&
+          !ctx.isContextLost?.()
+        ) {
+          front = parked.canvas;
+          front.oncontextlost = null;
+          parked = undefined;
+        }
+        forgetFuji();
+        return front;
+      },
       async draw(canvas: HTMLCanvasElement, index: number) {
-        const page = await doc.getPage(index + 1);
-        try {
-          signal.throwIfAborted();
-          const base = page.getViewport({ scale: 1 });
-          const viewport = page.getViewport({
-            scale: Math.min(
-              3200 / base.width,
-              3600 / base.height,
-              Math.sqrt(8500000 / (base.width * base.height)),
-            ),
-          });
-          canvas.width = Math.ceil(viewport.width);
-          canvas.height = Math.ceil(viewport.height);
-          await page.render({ canvas, viewport }).promise;
-          if (
-            candidate &&
-            canvas.isConnected &&
-            !signal.aborted &&
-            candidate.until > Date.now()
-          ) {
-            displayed = candidate;
-            expiry = window.setTimeout(
-              forgetFuji,
-              candidate.until - Date.now(),
-            );
-            candidate = undefined;
+        if (canvas !== front) {
+          front = undefined;
+          const page = await doc.getPage(index + 1);
+          try {
+            signal.throwIfAborted();
+            const base = page.getViewport({ scale: 1 });
+            const viewport = page.getViewport({
+              scale: Math.min(
+                3200 / base.width,
+                3600 / base.height,
+                Math.sqrt(8500000 / (base.width * base.height)),
+              ),
+            });
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            await page.render({ canvas, viewport }).promise;
+          } finally {
+            page.cleanup();
           }
-        } finally {
-          page.cleanup();
+        }
+        if (index === 0 && canvas.isConnected && !signal.aborted)
+          front = canvas;
+        if (
+          candidate &&
+          canvas.isConnected &&
+          !signal.aborted &&
+          candidate.until > Date.now()
+        ) {
+          displayed = candidate;
+          expiry = window.setTimeout(forgetFuji, candidate.until - Date.now());
+          candidate = undefined;
         }
       },
     };
