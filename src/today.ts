@@ -179,7 +179,8 @@ function pictures(
     const alt = `${stores[active].name} ${stores[active].branch} 公式チラシ ${side}`;
     const img = Array.isArray(images)
       ? new Image()
-      : document.createElement("canvas");
+      : ((n === 0 ? images.takeFirst() : undefined) ??
+        document.createElement("canvas"));
     if (img instanceof HTMLImageElement) img.alt = alt;
     else {
       img.setAttribute("role", "img");
@@ -224,6 +225,14 @@ function pictures(
   btn("smaller").onclick = () => scale(zoom - 50);
   btn("bigger").onclick = () => scale(zoom + 50);
   btn("fit").onclick = () => scale(100);
+  signal.addEventListener(
+    "abort",
+    () => {
+      for (const id of ["smaller", "bigger", "fit", "previous", "next"])
+        btn(id).onclick = null;
+    },
+    { once: true },
+  );
   draw(0);
 }
 

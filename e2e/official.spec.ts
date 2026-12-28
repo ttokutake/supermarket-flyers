@@ -323,12 +323,17 @@ test("富士は毎回掲載号を照合し、更新ボタンの時だけ再取�
   await page.goto("/#fuji");
   await expect(page.locator("#view canvas")).toBeVisible();
   expect(requests).toBe(1);
+  const first = await page.locator("#view canvas").elementHandle();
   await back();
+  expect(await first.evaluate((canvas) => canvas.isConnected)).toBe(true);
   expect(requests).toBe(2);
   expect(workers).toBe(1);
   await page.locator("#refresh").click();
   await expect(page.locator("#go")).toBeVisible();
   expect(requests).toBe(3);
+  expect(
+    await first.evaluate((canvas) => (canvas as HTMLCanvasElement).width),
+  ).toBe(0);
   await back();
   expect(requests).toBe(4);
   await page.clock.setFixedTime(now + 61000);
