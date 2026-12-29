@@ -2,15 +2,20 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  checkAccess,
+  checkAccess as checkPinnedAccess,
   googleSelector,
   parseDeclaration,
   policySelector,
-  review,
+  review as reviewPinned,
 } from "./run-declaration.mjs";
 import { lookup, verified } from "./worker.mjs";
 
 const id = (n) => `00000000-0000-4000-8000-00000000000${n}`;
+
+const checkAccess = ({ policyPin, ...env }, ...args) =>
+  checkPinnedAccess(policyPin, env, ...args);
+const review = ({ policyPin, ...env }, ...args) =>
+  reviewPinned(policyPin, env, ...args);
 
 test("CI validates the checked-in Access declaration with the workflow parser", () => {
   const raw = readFileSync(new URL("./access.json", import.meta.url), "utf8");

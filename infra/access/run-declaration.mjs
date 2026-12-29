@@ -5,6 +5,9 @@ import { audit } from "./audit.mjs";
 import { checked } from "./validation.mjs";
 import { lookup } from "./worker.mjs";
 
+// Only trusted main supplies the pin. Never read it from the PR or environment.
+const trustedPolicyPin =
+  "f1d9419e8c306694a83fdb86eaa2afcf99a73396816546bb7ac27611e9082b5e";
 const repo = "ttokutake/supermarket-flyers";
 const host = "supermarket-flyers.tadatoshi-tokutake.workers.dev";
 const hex = (v, n) =>
@@ -99,6 +102,7 @@ function credentials(env) {
 
 // Only fixed stage names may leave the audit. Never print API bodies or addresses.
 export async function checkAccess(
+  policyPin,
   env,
   trustedRaw,
   proposedRaw,
@@ -114,7 +118,7 @@ export async function checkAccess(
       trusted.google_idp_selector === proposed.google_idp_selector &&
         trusted.precedence === proposed.precedence,
     );
-    checked(hex(env.policyPin, 64));
+    checked(hex(policyPin, 64));
     const meta = await lookup(env, request, progress);
     checked(meta.host === host);
     progress.stage = "AUDIT_INPUT";
@@ -125,7 +129,7 @@ export async function checkAccess(
         hostname: host,
         worker_id: meta.tag,
         confirmPolicy: (id) =>
-          policySelector(env.ACCESS_ACCOUNT_ID, id) === env.policyPin,
+          policySelector(env.ACCESS_ACCOUNT_ID, id) === policyPin,
         confirmGoogleIdp: (id) =>
           googleSelector(env.ACCESS_ACCOUNT_ID, id) ===
           trusted.google_idp_selector,
@@ -144,7 +148,13 @@ export async function checkAccess(
 
 // Only a fresh comparison against the individual PR can approve its SHA.
 // App duration differences are the only drift the declaration alone can repair.
-export async function review(env, current, proposal, request = fetch) {
+export async function review(
+  policyPin,
+  env,
+  current,
+  proposal,
+  request = fetch,
+) {
   const heads = JSON.parse(env.HEADS);
   const daily = env.GITHUB_EVENT_NAME === "schedule";
   checked(
@@ -160,6 +170,7 @@ export async function review(env, current, proposal, request = fetch) {
   if (daily) {
     let reason;
     const result = await checkAccess(
+      policyPin,
       env,
       current,
       current,
@@ -178,8 +189,13 @@ export async function review(env, current, proposal, request = fetch) {
       console.error(sha, "STOP: MISSING_DECLARATION");
       continue;
     }
-    const result = await checkAccess(env, current, raw, request, (stage) =>
-      console.error(sha, "Access check stopped at", stage),
+    const result = await checkAccess(
+      policyPin,
+      env,
+      current,
+      raw,
+      request,
+      (stage) => console.error(sha, "Access check stopped at", stage),
     );
     console.log(sha, result.status);
     if (result.status === "MATCH: DECLARED") passed.push(sha);
@@ -207,20 +223,19 @@ async function run() {
   checked(process.argv.length === 3);
   const mode = process.argv[2];
   const current = readFileSync(path, "utf8");
-  // Trusted checkout only. Pin the independently confirmed account and policy ID.
-  const env = {
-    ...process.env,
-    policyPin:
-      "f1d9419e8c306694a83fdb86eaa2afcf99a73396816546bb7ac27611e9082b5e",
-  };
   if (mode === "review") {
-    const { main, passed } = await review(env, current, (sha) => {
-      try {
-        return readFileSync(`${RUNNER_TEMP}/${sha}.json`, "utf8");
-      } catch {
-        return null;
-      }
-    });
+    const { main, passed } = await review(
+      trustedPolicyPin,
+      process.env,
+      current,
+      (sha) => {
+        try {
+          return readFileSync(`${RUNNER_TEMP}/${sha}.json`, "utf8");
+        } catch {
+          return null;
+        }
+      },
+    );
     appendFileSync(
       GITHUB_OUTPUT,
       `main=${main}\npassed=${JSON.stringify(passed)}\n`,
@@ -232,7 +247,8 @@ async function run() {
   checked(hex(before, 40) && before !== GITHUB_SHA);
   git("merge-base", "--is-ancestor", before, GITHUB_SHA);
   const result = await checkAccess(
-    env,
+    trustedPolicyPin,
+    process.env,
     git("show", `${before}:${path}`),
     current,
     fetch,
