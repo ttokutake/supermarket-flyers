@@ -6,7 +6,7 @@ interface Context {
 }
 type Assets = Record<
   string,
-  [mime: string, body: string | Uint8Array<ArrayBuffer>]
+  [mime: string, body: string | Uint8Array<ArrayBuffer>, etag?: string]
 >;
 
 // An untrusted hint can only suppress a body to its own caller. Never use it
@@ -84,6 +84,20 @@ export async function serve(
     if (req.method !== "GET" && req.method !== "HEAD") return deny();
     const file = files[path === "/" ? "/index.html" : path];
     if (!file) return new Response(null, { status: 404, headers });
+    const etag = file[2];
+    if (etag) {
+      headers.set("Cache-Control", "private, no-cache, must-revalidate");
+      // The same file may be transferred with different content encodings.
+      headers.set("ETag", `W/${etag}`);
+      const condition = req.headers.get("If-None-Match");
+      if (
+        condition === "*" ||
+        condition
+          ?.split(",")
+          .some((tag) => tag.trim().replace(/^W\//, "") === etag)
+      )
+        return new Response(null, { status: 304, headers });
+    }
     headers.set("Content-Type", file[0]);
     return new Response(req.method === "HEAD" ? null : file[1], { headers });
   }

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -132,6 +132,28 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
     }),
   );
   try {
+    const assets = [
+      ...readdirSync("dist/assets").map((name) => `/assets/${name}`),
+      "/fuji-reader/pdf.min.mjs",
+      "/fuji-reader/pdf.worker.min.mjs",
+    ];
+    for (const path of assets) {
+      const file = await mf.dispatchFetch(origin + path);
+      const hash = createHash("sha256")
+        .update(Buffer.from(await file.arrayBuffer()))
+        .digest("hex");
+      const tag = `W/"${hash}"`;
+      expect(file.status).toBe(200);
+      expect(file.headers.get("etag")).toBe(tag);
+      const hit = await mf.dispatchFetch(origin + path, {
+        headers: { "If-None-Match": tag },
+      });
+      expect(hit.status).toBe(304);
+      expect(hit.headers.get("cache-control")).toBe(
+        "private, no-cache, must-revalidate",
+      );
+      expect(await hit.text()).toBe("");
+    }
     for (const path of [
       "/",
       "/index.html",
@@ -139,8 +161,7 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
       "/apple-touch-icon.png",
       "/icon-192.png",
       "/icon-512.png",
-      "/fuji-reader/pdf.min.mjs",
-      "/fuji-reader/pdf.worker.min.mjs",
+      ...assets,
       "/listing/fuji",
     ]) {
       const denied = await mf.dispatchFetch(
