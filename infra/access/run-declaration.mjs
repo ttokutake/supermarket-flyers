@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
-import { isDeepStrictEqual as equal } from "node:util";
 import { audit } from "./audit.mjs";
 import { checked } from "./validation.mjs";
 import { lookup } from "./worker.mjs";
@@ -23,13 +22,13 @@ export function parseDeclaration(raw) {
     precedence: d.precedence,
     auto_redirect: true,
     app_hours: d.app_hours,
-    policy_hours: d.policy_hours,
+    // Keep v1 byte-compatible for the existing trusted-main reviewer.
+    policy_hours: 730,
     email_aliases: ["owner", "partner"],
     google_idp_selector: d.google_idp_selector,
   };
   checked(
     hours(d.app_hours) &&
-      hours(d.policy_hours) &&
       Number.isSafeInteger(d.precedence) &&
       d.precedence >= 0 &&
       hex(d.google_idp_selector, 64) &&
@@ -52,21 +51,10 @@ export function googleSelector(account, googleIdp) {
     .digest("hex");
 }
 
-function memberCheck(raw) {
-  const emails = JSON.parse(raw);
-  checked(
-    Array.isArray(emails) &&
-      emails.length === 2 &&
-      emails.every(
-        (address) =>
-          typeof address === "string" &&
-          address.length <= 254 &&
-          /^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(address),
-      ) &&
-      emails[0].toLowerCase() !== emails[1].toLowerCase(),
-  );
-  const [a, b] = emails.map((email) => ({ email: { email } }));
-  return (rules) => equal(rules, [a, b]) || equal(rules, [b, a]);
+export function policySelector(account, policyId) {
+  return createHash("sha256")
+    .update(JSON.stringify(["access-policy-v1", account, policyId]))
+    .digest("hex");
 }
 
 async function checkLogin(request) {
@@ -126,7 +114,7 @@ export async function checkAccess(
       trusted.google_idp_selector === proposed.google_idp_selector &&
         trusted.precedence === proposed.precedence,
     );
-    const acceptedIncludes = memberCheck(env.ACCESS_ALLOWED_EMAILS_JSON);
+    checked(hex(env.policyPin, 64));
     const meta = await lookup(env, request, progress);
     checked(meta.host === host);
     progress.stage = "AUDIT_INPUT";
@@ -136,7 +124,8 @@ export async function checkAccess(
         ...proposed,
         hostname: host,
         worker_id: meta.tag,
-        acceptedIncludes,
+        confirmPolicy: (id) =>
+          policySelector(env.ACCESS_ACCOUNT_ID, id) === env.policyPin,
         confirmGoogleIdp: (id) =>
           googleSelector(env.ACCESS_ACCOUNT_ID, id) ===
           trusted.google_idp_selector,
@@ -154,7 +143,7 @@ export async function checkAccess(
 }
 
 // Only a fresh comparison against the individual PR can approve its SHA.
-// Duration differences are the only drift the declaration alone can repair.
+// App duration differences are the only drift the declaration alone can repair.
 export async function review(env, current, proposal, request = fetch) {
   const heads = JSON.parse(env.HEADS);
   const daily = env.GITHUB_EVENT_NAME === "schedule";
@@ -181,8 +170,7 @@ export async function review(env, current, proposal, request = fetch) {
     );
     main = result.status === "MATCH: DECLARED" ? "match" : reason;
     console.log("main", result.status, reason ?? "");
-    if (!["match", "APP_DURATION", "POLICY_DURATION"].includes(main))
-      return { main, passed };
+    if (!["match", "APP_DURATION"].includes(main)) return { main, passed };
   }
   for (const sha of heads) {
     const raw = proposal(sha);
@@ -219,8 +207,14 @@ async function run() {
   checked(process.argv.length === 3);
   const mode = process.argv[2];
   const current = readFileSync(path, "utf8");
+  // Trusted checkout only. Pin the independently confirmed account and policy ID.
+  const env = {
+    ...process.env,
+    policyPin:
+      "f1d9419e8c306694a83fdb86eaa2afcf99a73396816546bb7ac27611e9082b5e",
+  };
   if (mode === "review") {
-    const { main, passed } = await review(process.env, current, (sha) => {
+    const { main, passed } = await review(env, current, (sha) => {
       try {
         return readFileSync(`${RUNNER_TEMP}/${sha}.json`, "utf8");
       } catch {
@@ -238,7 +232,7 @@ async function run() {
   checked(hex(before, 40) && before !== GITHUB_SHA);
   git("merge-base", "--is-ancestor", before, GITHUB_SHA);
   const result = await checkAccess(
-    process.env,
+    env,
     git("show", `${before}:${path}`),
     current,
     fetch,

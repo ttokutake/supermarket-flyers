@@ -5,6 +5,7 @@ import {
   checkAccess,
   googleSelector,
   parseDeclaration,
+  policySelector,
   review,
 } from "./run-declaration.mjs";
 import { lookup, verified } from "./worker.mjs";
@@ -33,6 +34,13 @@ test("CI validates the checked-in Access declaration with the workflow parser", 
     assert.throws(() => parseDeclaration(text));
 });
 
+test("policy selector matches Shopping's account and policy ID convention", () => {
+  assert.equal(
+    policySelector("a".repeat(32), id(2)),
+    "c914abd816805700ecbdbc60490e82d0d81a30e0398de55193ae60fe83f7031a",
+  );
+});
+
 test("Google selector matches the basketball-news fixture for the same account and IdP", () => {
   assert.equal(
     googleSelector("a".repeat(32), id(3)),
@@ -40,8 +48,6 @@ test("Google selector matches the basketball-news fixture for the same account a
   );
 });
 
-const partnerEmail = "partner@example.test";
-const ownerEmail = "demo@example.org";
 const runContext = {
   GITHUB_RUN_ID: "123",
   GITHUB_RUN_ATTEMPT: "1",
@@ -131,7 +137,7 @@ function fixture() {
   const env = {
     ...runContext,
     ACCESS_ACCOUNT_ID: "a".repeat(32),
-    ACCESS_ALLOWED_EMAILS_JSON: JSON.stringify([ownerEmail, partnerEmail]),
+    policyPin: policySelector("a".repeat(32), id(2)),
     GITHUB_REPOSITORY: "ttokutake/supermarket-flyers",
     GITHUB_REF: "refs/heads/main",
     GITHUB_REF_PROTECTED: "true",
@@ -140,6 +146,7 @@ function fixture() {
   };
   const app = {
     id: id(1),
+    aud: "a".repeat(64),
     name: "demo",
     type: "self_hosted",
     destinations: [{ type: "worker", worker_id: metadata.id }],
@@ -150,24 +157,9 @@ function fixture() {
     session_duration: "24h",
     policies: [{ id: id(2), precedence: 1 }],
   };
-  const policy = {
-    id: id(2),
-    name: "single",
-    decision: "allow",
-    reusable: true,
-    app_count: 1,
-    include: [ownerEmail, partnerEmail].map((email) => ({ email: { email } })),
-    require: [{ login_method: { id: expected.google_idp_id } }],
-    exclude: [],
-  };
-  const usage = { apps: [{ id: app.id }], cross_account: [] };
   const apps = [app];
   const info = { page: 1, total_pages: 1, count: 1, total_count: 1 };
-  const f = { expected, env, app, policy, apps, info, usage };
-  f.policy.session_duration = "24h";
-  f.policy.connection_rules = {
-    rdp: { allowed_clipboard_local_to_remote_formats: ["text"] },
-  };
+  const f = { expected, env, app, apps, info };
   const requests = [];
   async function request(url, options = {}) {
     requests.push([url, options.method]);
@@ -209,10 +201,8 @@ function fixture() {
         ...metadata,
         subdomain: { enabled: true, url: `https://${hostname}` },
       };
-    } else if (u.pathname.endsWith(`/policies/${id(2)}/usage`)) value = f.usage;
-    else if (u.pathname.endsWith("/access/apps")) value = f.apps;
+    } else if (u.pathname.endsWith("/access/apps")) value = f.apps;
     else if (u.pathname.endsWith(`/apps/${id(1)}`)) value = f.app;
-    else if (u.pathname.endsWith(`/policies/${id(2)}`)) value = f.policy;
     else assert.fail("unexpected endpoint");
     return {
       status: 200,
@@ -220,10 +210,7 @@ function fixture() {
         success: true,
         errors: [],
         result: structuredClone(value),
-        result_info:
-          value === f.usage
-            ? { page: 1, count: 1, total_count: 1, per_page: 50 }
-            : f.info,
+        result_info: f.info,
       }),
     };
   }
@@ -235,7 +222,7 @@ function fixture() {
     precedence: 1,
     auto_redirect: true,
     app_hours: 24,
-    policy_hours: 24,
+    policy_hours: 730,
     email_aliases: ["owner", "partner"],
     google_idp_selector: googleSelector(env.ACCESS_ACCOUNT_ID, id(3)),
   };
@@ -301,7 +288,7 @@ test("a PR needs its own declaration and trusted event, even after a passing dai
   assert.deepEqual((await run({}, "invalid")).passed, []);
   assert.equal(f.requests.length, 0);
   assert.deepEqual((await run({})).passed, [sha]);
-  assert.equal(f.requests.length, 10);
+  assert.equal(f.requests.length, 8);
 });
 
 test("failed reads only report a fixed stage, with no response data", async () => {
@@ -475,26 +462,14 @@ for (const [name, mutate] of Object.entries({
   "unknown policy field": (p) => {
     p.policies[0].unknown = true;
   },
-  "shared peer count": (p) => {
-    p.policies[0].app_count = 2;
-  },
   "conflicting policy alias": (p, f) => {
     p.policies[0].uid = f.expected.policy_id;
-  },
-  "shared policy": (p, f) => {
-    p.policies = f.app.policies;
   },
   "no policy": (p) => {
     p.policies = [];
   },
   "foreign account": (p) => {
     p.policies[0].account_id = "d".repeat(32);
-  },
-  "additional target count": (_, f) => {
-    f.policy.app_count = 3;
-  },
-  "different login": (_, f) => {
-    f.policy.require = [];
   },
 })) {
   test(`stop on ambiguous Worker inventory: ${name}`, async () => {
@@ -508,11 +483,26 @@ for (const [name, mutate] of Object.entries({
 }
 
 for (const [name, mutate] of Object.entries({
-  "missing policy member": (f) => {
-    f.policy.include.pop();
+  "untrusted policy even when list and detail agree": (f) => {
+    f.app.policies[0].id = id(9);
   },
-  "duplicate policy member": (f) => {
-    f.policy.include[1] = f.policy.include[0];
+  "missing policy": (f) => {
+    f.app.policies = [];
+  },
+  "foreign policy selector": (f) => {
+    f.env.policyPin = policySelector("f".repeat(32), id(2));
+  },
+  "missing trusted pin": (f) => {
+    delete f.env.policyPin;
+  },
+  "invalid binding alias": (f) => {
+    f.app.policies[0].uid = id(7);
+  },
+  "inline-only binding": (f) => {
+    f.app.policies[0].reusable = false;
+  },
+  bypass: (f) => {
+    f.app.policies[0].decision = "bypass";
   },
   "redirect disabled": (f) => {
     f.app.auto_redirect_to_identity = false;
@@ -521,12 +511,8 @@ for (const [name, mutate] of Object.entries({
     f.apps[0] = structuredClone(f.app);
     f.app.policies[0].id = id(4);
   },
-  "wrong policy returned": (f) => {
-    f.policy.id = id(4);
-  },
-  "different Google IdP with matching login rule": (f) => {
+  "different Google IdP": (f) => {
     f.app.allowed_idps = [id(4)];
-    f.policy.require = [{ login_method: { id: id(4) } }];
   },
   "unexpected policy link timestamp": (f) => {
     f.app.policies[0].updated_at = "2026-02-30T10:00:00Z";
@@ -538,6 +524,15 @@ for (const [name, mutate] of Object.entries({
   "alternate self-hosted domain": (f) => {
     f.app.self_hosted_domains = ["other.example.org"];
   },
+  "missing audience": (f) => {
+    delete f.app.aud;
+  },
+  "empty audience": (f) => {
+    f.app.aud = "";
+  },
+  "list and detail audience mismatch": (f) => {
+    f.apps[0] = { ...f.app, aud: "b".repeat(64) };
+  },
   "list and detail duration mismatch": (f) => {
     f.apps[0] = { ...f.app, session_duration: "12h" };
   },
@@ -547,44 +542,14 @@ for (const [name, mutate] of Object.entries({
   "unknown app field": (f) => {
     f.app.extra = true;
   },
-  "unknown policy field": (f) => {
-    f.policy.extra = true;
-  },
   "unknown binding field": (f) => {
     f.app.policies[0].extra = true;
-  },
-  "inconsistent inline duration": (f) => {
-    f.app.policies[0].session_duration = "12h";
   },
   "foreign binding account": (f) => {
     f.app.policies[0].account_id = "b".repeat(32);
   },
-  "wrong UID": (f) => {
-    f.policy.uid = id(5);
-  },
-  "policy approval required": (f) => {
-    f.policy.approval_required = true;
-  },
-  "unknown connection rule": (f) => {
-    f.policy.connection_rules.rdp.other = [];
-  },
-  "wrong login method": (f) => {
-    f.policy.require[0].login_method.id = id(4);
-  },
-  "duplicate login method": (f) => {
-    f.policy.require.push(f.policy.require[0]);
-  },
-  "conflicting inline filters": (f) => {
-    f.app.policies[0].require = [];
-  },
-  "missing exclude": (f) => {
-    delete f.policy.exclude;
-  },
   "invalid app duration": (f) => {
     f.app.session_duration = "30m";
-  },
-  "invalid policy duration": (f) => {
-    f.policy.session_duration = "inherit";
   },
   "wrong hostname": (f) => {
     f.app.domain = "other.example.org";
@@ -615,33 +580,6 @@ for (const [name, mutate] of Object.entries({
   },
   preflight: (f) => {
     f.app.options_preflight_bypass = true;
-  },
-  detached: (f) => {
-    f.policy.app_count = 0;
-  },
-  "missing count": (f) => {
-    delete f.policy.app_count;
-  },
-  "non-reusable": (f) => {
-    f.policy.reusable = false;
-  },
-  bypass: (f) => {
-    f.policy.decision = "bypass";
-  },
-  "other email": (f) => {
-    f.policy.include[0].email.email = "other@example.org";
-  },
-  "extra selector": (f) => {
-    f.policy.include[0].everyone = {};
-  },
-  "extra include": (f) => {
-    f.policy.include.push({ everyone: {} });
-  },
-  "missing require": (f) => {
-    delete f.policy.require;
-  },
-  exclude: (f) => {
-    f.policy.exclude = [{}];
   },
   "partial inventory": (f) => {
     f.info.total_pages = 2;
@@ -675,49 +613,25 @@ for (const [name, mutate] of Object.entries({
   });
 }
 
-test("only the Flyers app may use the policy", async () => {
-  for (const mutate of [
-    (f) => {
-      f.policy.app_count = 2;
-    },
-    (f) => {
-      f.usage.apps = [];
-    },
-    (f) => {
-      f.usage.apps.push({ id: f.app.id });
-    },
-    (f) => {
-      f.usage.apps[0].id = id(7);
-    },
-    (f) => {
-      f.usage.apps.push({ id: id(7) });
-    },
-    (f) => {
-      f.usage.cross_account.push({ app_count: 1 });
-    },
-    (f) => {
-      delete f.usage.cross_account;
-    },
-  ]) {
-    const f = fixture();
-    mutate(f);
-    const result = await checkAccess(
-      f.env,
-      f.raw(f.baseline),
-      f.raw(f.baseline),
-      f.request,
-    );
-    assert.deepEqual(result, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
-    assert.ok(f.requests.every(([, method]) => method === "GET"));
-  }
+test("sharing does not require inspecting the policy or the other app", async () => {
+  const f = fixture();
+  const base = f.raw(f.baseline);
+  f.app.policies[0].app_count = 2;
+  const check = () => checkAccess(f.env, base, base, f.request);
+  assert.equal((await check()).status, "MATCH: DECLARED");
+  const calls = f.requests.splice(0);
+  const peer = addPeer(f);
+  peer.policies = structuredClone(f.app.policies);
+  assert.equal((await check()).status, "MATCH: DECLARED");
+  assert.deepEqual(f.requests, calls);
+  assert.ok(
+    !calls.some(([url]) => url.includes("/policies/") || url.endsWith(peer.id)),
+  );
 });
-
-test("Worker, Access app and policy read failures remain distinguishable without leaking details", async () => {
+test("Worker and Access app read failures remain distinguishable without leaking details", async () => {
   for (const [path, expected] of [
     ["/workers/workers/", "WORKER_READ_DENIED"],
     ["/access/apps?", "LIST_READ_DENIED"],
-    [`/policies/${id(2)}/usage`, "POLICY_USAGE_READ_DENIED"],
-    [`/policies/${id(2)}`, "POLICY_READ_DENIED"],
     [`/apps/${id(1)}`, "APP_DETAILS_DENIED"],
     [null, "LIST_EMPTY"],
   ]) {
@@ -759,45 +673,13 @@ test("read failures stop at the failed GET without exposing API details", async 
   }
 });
 
-test("the declared two members are required exactly, regardless of order", async () => {
-  const f = fixture();
-  const raw = f.raw(f.baseline);
-  const run = () => checkAccess(f.env, raw, raw, f.request);
-  for (const bad of [
-    undefined,
-    "",
-    "{",
-    "null",
-    "[]",
-    "{}",
-    ...[
-      [ownerEmail],
-      [ownerEmail, partnerEmail, "guest@example.test"],
-      [ownerEmail, ownerEmail],
-      [ownerEmail, ownerEmail.toUpperCase()],
-      [ownerEmail, "*@example.test"],
-      [ownerEmail, null],
-      [ownerEmail, ["partner", partnerEmail]],
-    ].map((x) => JSON.stringify(x)),
-  ]) {
-    f.env.ACCESS_ALLOWED_EMAILS_JSON = bad;
-    assert.match((await run()).status, /^STOP:/);
-  }
-  assert.equal(f.requests.length, 0);
-  f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify([
-    ownerEmail,
-    "other@example.test",
-  ]);
-  assert.match((await run()).status, /^STOP:/);
-  f.env.ACCESS_ALLOWED_EMAILS_JSON = JSON.stringify([partnerEmail, ownerEmail]);
-  assert.equal((await run()).status, "MATCH: DECLARED");
-});
-
 test("a proposal cannot replace the trusted identity or precedence", async () => {
   const f = fixture();
   for (const patch of [
     { google_idp_selector: "0".repeat(64) },
     { precedence: 2 },
+    { policyPin: "a".repeat(64) },
+    { policy_hours: 24 },
     { auto_redirect: false },
   ]) {
     const result = await checkAccess(
@@ -811,41 +693,32 @@ test("a proposal cannot replace the trusted identity or precedence", async () =>
   assert.equal(f.requests.length, 0);
 });
 
-test("a member mismatch reports only its stage", async () => {
+test("app duration must match the proposal", async () => {
+  const stage = "APP_DURATION";
   const f = fixture();
-  f.policy.include[1].email.email = "other@example.test";
-  const raw = f.raw(f.baseline);
+  const base = f.raw(f.baseline);
+  const changed = f.raw({ ...f.baseline, app_hours: 25 });
   const stages = [];
-  const result = await checkAccess(f.env, raw, raw, f.request, (stage) =>
-    stages.push(stage),
-  );
-  assert.deepEqual(stages, ["POLICY_MEMBERS"]);
-  assert.deepEqual(result, { status: "STOP: ACCESS_SCOPE_OR_SCHEMA" });
-});
-
-test("both live durations must equal the proposed values without planning any changes", async () => {
-  for (const [key, object, stage] of [
-    ["app_hours", "app", "APP_DURATION"],
-    ["policy_hours", "policy", "POLICY_DURATION"],
-  ]) {
-    const f = fixture();
-    const base = f.raw(f.baseline);
-    const changed = f.raw({ ...f.baseline, [key]: 25 });
-    const stages = [];
-    const run = (raw) =>
-      checkAccess(f.env, base, raw, f.request, (s) => stages.push(s));
-    assert.match((await run(changed)).status, /^STOP:/);
-    f[object].session_duration = "25h";
-    assert.match((await run(base)).status, /^STOP:/);
-    assert.deepEqual(stages, [stage, stage]);
-    assert.equal((await run(changed)).status, "MATCH: DECLARED");
-    assert.ok(f.requests.every(([, method]) => method === "GET"));
-  }
+  const run = (raw) =>
+    checkAccess(f.env, base, raw, f.request, (s) => stages.push(s));
+  assert.match((await run(changed)).status, /^STOP:/);
+  f.app.session_duration = "25h";
+  assert.match((await run(base)).status, /^STOP:/);
+  assert.deepEqual(stages, [stage, stage]);
+  assert.equal((await run(changed)).status, "MATCH: DECLARED");
+  assert.ok(f.requests.every(([, method]) => method === "GET"));
 });
 
 test("expanded reusable policy and validated timestamps are accepted", async () => {
   const f = fixture();
-  Object.assign(f.app.policies[0], f.policy, {
+  Object.assign(f.app.policies[0], {
+    app_count: 2,
+    decision: "allow",
+    reusable: true,
+    session_duration: "730h",
+    include: [],
+    require: [],
+    exclude: [],
     account_id: f.env.ACCESS_ACCOUNT_ID,
     created_at: "2026-12-16T23:20:00.123456789Z",
     updated_at: "2026-12-17T08:20:01+09:00",
@@ -863,7 +736,7 @@ test("every audit request is a GET with no body, including failures at each endp
   const run = (send) => checkAccess(f.env, raw, raw, send);
   assert.equal((await run(f.request)).status, "MATCH: DECLARED");
   const calls = f.requests.slice();
-  assert.equal(calls.length, 10);
+  assert.equal(calls.length, 8);
   assert.ok(calls.every(([, method]) => method === "GET"));
   for (const [index] of calls.entries()) {
     const all = [];

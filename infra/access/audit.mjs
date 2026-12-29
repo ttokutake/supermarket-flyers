@@ -2,7 +2,6 @@ import { isDeepStrictEqual as equal } from "node:util";
 import {
   checkAppShape,
   checked,
-  checkPolicyShape,
   checkSameOptions,
   knownWorkerShape,
   seconds,
@@ -37,16 +36,13 @@ function target(app, e, env) {
   );
 }
 
-function unrelated(app, e, account, workerIds) {
+function unrelated(app, ownHost, account, workerIds) {
   if (
     app.type !== "self_hosted" ||
     !Array.isArray(app.destinations) ||
     !app.destinations.length ||
     !Array.isArray(app.policies) ||
-    !app.policies.every(
-      (p) =>
-        text(p?.id, uuid) && p.id.toLowerCase() !== e.policy_id.toLowerCase(),
-    )
+    !app.policies.every((p) => text(p?.id, uuid))
   )
     return false;
   // Only an exact single-Worker binding is disjoint by ID alone.
@@ -64,7 +60,6 @@ function unrelated(app, e, account, workerIds) {
       !link ||
       (link.uid !== undefined && link.uid !== link.id) ||
       (link.account_id !== undefined && link.account_id !== account) ||
-      (link.app_count !== undefined && link.app_count !== 1) ||
       !knownWorkerShape(app, link)
     )
       return false;
@@ -74,7 +69,7 @@ function unrelated(app, e, account, workerIds) {
   const separate = (uri) =>
     typeof uri === "string" &&
     hostname.test(uri.split("/")[0]) &&
-    uri.split("/")[0] !== e.hostname;
+    uri.split("/")[0] !== ownHost;
   return (
     app.destinations.every((d) => d?.type === "public" && separate(d.uri)) &&
     (app.domain === undefined || separate(app.domain)) &&
@@ -83,10 +78,10 @@ function unrelated(app, e, account, workerIds) {
   );
 }
 
-function checkBinding(app, policy, e, env) {
+function checkBinding(app, e, env) {
   const binding = one(app.policies);
   checked(binding);
-  checkAppShape(app, binding, policy, env.ACCESS_ACCOUNT_ID);
+  checkAppShape(app, binding, env.ACCESS_ACCOUNT_ID);
   checked(
     app.id === e.application_id &&
       app.name === e.app_name &&
@@ -99,22 +94,8 @@ function checkBinding(app, policy, e, env) {
         app.options_preflight_bypass === false) &&
       binding.id === e.policy_id &&
       binding.precedence === e.precedence &&
-      [binding, policy].every((p) =>
-        [
-          "approval_required",
-          "isolation_required",
-          "purpose_justification_required",
-        ].every((key) => p[key] === undefined || p[key] === false),
-      ) &&
-      [
-        "decision",
-        "name",
-        "include",
-        "require",
-        "exclude",
-        "reusable",
-        "app_count",
-      ].every((k) => !(k in binding) || equal(binding[k], policy[k])),
+      (binding.decision === undefined || binding.decision === "allow") &&
+      (binding.reusable === undefined || binding.reusable === true),
   );
 }
 
@@ -205,48 +186,14 @@ export async function audit(env, input, request, progress = {}) {
     text(googleIdp, uuid) &&
       input.confirmGoogleIdp(googleIdp) &&
       text(policyId, uuid) &&
+      input.confirmPolicy(policyId) &&
       apps.every(
         (a) =>
           a.id === listed.id ||
-          unrelated(
-            a,
-            { hostname: input.hostname, policy_id: policyId },
-            account,
-            workerIds,
-          ),
+          unrelated(a, input.hostname, account, workerIds),
       ),
   );
 
-  progress.stage = "POLICY_READ";
-  const { result: policy } = await get(`policies/${policyId}`);
-  progress.stage = "POLICY_RULES";
-  checkPolicyShape(policy);
-  checked(
-    policy.id === policyId &&
-      text(policy.name, /^\S.{0,254}$/) &&
-      policy.decision === "allow" &&
-      policy.reusable === true &&
-      policy.app_count === 1 &&
-      equal(policy.require, [{ login_method: { id: googleIdp } }]) &&
-      equal(policy.exclude, []),
-  );
-  progress.stage = "POLICY_MEMBERS";
-  checked(input.acceptedIncludes(policy.include));
-  progress.stage = "POLICY_USAGE_READ";
-  const { result: usage, result_info: page = {} } = await get(
-    `policies/${policyId}/usage?page=1&per_page=50`,
-  );
-  progress.stage = "POLICY_USAGE";
-  checked(
-    Object.getPrototypeOf(page) === Object.prototype &&
-      equal(usage.cross_account, []) &&
-      one(usage.apps)?.id === listed.id &&
-      (page.page === undefined || page.page === 1) &&
-      (page.count === undefined || page.count === 1) &&
-      (page.total_count === undefined || page.total_count === 1) &&
-      (page.total_pages === undefined || page.total_pages === 1) &&
-      (page.per_page === undefined || page.per_page === 50),
-  );
   progress.stage = "APP_TARGET";
   const expected = {
     hostname: input.hostname,
@@ -269,11 +216,9 @@ export async function audit(env, input, request, progress = {}) {
   progress.stage = "APP_DETAILS";
   const { result: app } = await get(`apps/${listed.id}`);
   progress.stage = "APP_BINDING";
-  checkBinding(listed, policy, expected, env);
-  checkBinding(app, policy, expected, env);
+  checkBinding(listed, expected, env);
+  checkBinding(app, expected, env);
   checkSameOptions(listed, app);
   progress.stage = "APP_DURATION";
   checked(seconds(app.session_duration) === input.app_hours * 3600);
-  progress.stage = "POLICY_DURATION";
-  checked(seconds(policy.session_duration) === input.policy_hours * 3600);
 }
