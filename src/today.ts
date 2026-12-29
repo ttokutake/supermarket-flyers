@@ -264,6 +264,35 @@ async function listing(id: string, signal: AbortSignal, refresh: boolean) {
   return (await response.json()) as Listing;
 }
 
+// An issue can outlive its reusable bytes, or forbid reuse altogether.
+function watchFujiEnd(endsAt: number, signal: AbortSignal) {
+  let deadline: number;
+  const check = () => {
+    clearTimeout(deadline);
+    if (signal.aborted) return;
+    const remaining = endsAt - Date.now();
+    if (remaining > 0) {
+      // A published preview may be more than one browser timeout away.
+      deadline = window.setTimeout(check, Math.min(remaining, 2_147_483_647));
+      return;
+    }
+    controller.abort();
+    forgetFuji();
+    origin.textContent = origins.fuji;
+    official.href = go.href = sources.fuji;
+    official.firstChild?.replaceWith(document.createTextNode("公式で開く"));
+    alternative(
+      "このチラシの掲載期間は終了しました。「更新」で新しいチラシを確認できます。",
+      "コルソの新着を開く",
+    );
+  };
+  signal.addEventListener("abort", () => clearTimeout(deadline), {
+    once: true,
+  });
+  document.addEventListener("visibilitychange", check, { signal });
+  check();
+}
+
 function day() {
   return new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo" }).format(
     new Date(),
@@ -328,6 +357,10 @@ async function show(index: number, refresh = false, selected?: string) {
             : "掲載中のチラシを確認できませんでした。";
         return alternative(reason, "コルソの新着を開く");
       }
+      const endsAt = Number(response.headers.get("X-Flyer-Ends-At"));
+      if (!Number.isSafeInteger(endsAt) || endsAt <= 0) throw Error();
+      watchFujiEnd(endsAt, signal);
+      if (signal.aborted) return;
       official.href = go.href = pdf;
       official.firstChild?.replaceWith(document.createTextNode("公式PDF"));
       const period = response.headers.get("X-Flyer-Period") ?? "";

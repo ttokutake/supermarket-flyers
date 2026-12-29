@@ -308,6 +308,7 @@ test("富士は毎回掲載号を照合し、更新ボタンの時だけ再取�
       body: requests === 3 || requests === 2 ? "" : sample,
       headers: {
         "X-Flyer-Source": "https://urawa-corso.com/shop/pdfimage.jsp?id=1",
+        "X-Flyer-Ends-At": String(Date.parse("2026-12-22T00:00:00+09:00")),
         "X-Flyer-Period": "12/21",
         "X-Flyer-Version": version,
         "X-Flyer-Size": String(sample.length),
@@ -340,6 +341,51 @@ test("富士は毎回掲載号を照合し、更新ボタンの時だけ再取�
   await back();
   expect(requests).toBe(5);
 });
+test("富士は掲載終了時に通信せず紙面を閉じ、更新で予告号を表示する", async ({
+  page,
+}) => {
+  const midnight = Date.parse("2027-01-01T00:00:00+09:00");
+  await page.setContent("<h1>Sample</h1>");
+  const pdf = await page.pdf();
+  await page.clock.install({ time: midnight - 60000 });
+  let requests = 0;
+  await page.route("**/listing/fuji", (route) => {
+    requests++;
+    // No reuse headers. A late response must not put the old issue back.
+    const next = requests === 3;
+    return route.fulfill({
+      contentType: "application/pdf",
+      body: pdf,
+      headers: {
+        "X-Flyer-Source": `https://urawa-corso.com/shop/pdfimage.jsp?id=${next ? 2 : 1}`,
+        "X-Flyer-Period": encodeURIComponent(
+          next ? "1/2〜1/4" : "12/29〜12/31",
+        ),
+        "X-Flyer-Ends-At": String(next ? midnight + 4 * 86400000 : midnight),
+      },
+    });
+  });
+  await page.goto("/#fuji");
+  const canvas = page.locator("#view canvas");
+  await expect(canvas).toBeVisible();
+  await page.clock.pauseAt(midnight - 2000);
+  await expect(canvas).toBeVisible();
+  await page.clock.fastForward(2000);
+  await expect(canvas).toHaveCount(0);
+  await expect(page.locator("#controls")).toBeHidden();
+  await expect(page.locator("#go")).toHaveAttribute("href", sources.fuji);
+  await expect(page.locator("#official")).toHaveAttribute("href", sources.fuji);
+  expect(requests).toBe(1);
+  await page.clock.resume();
+  await page.locator("#refresh").click();
+  await expect(page.locator("#go")).toBeVisible();
+  await expect(canvas).toHaveCount(0);
+  await page.locator("#refresh").click();
+  await expect(canvas).toBeVisible();
+  await expect(page.locator("#origin")).toContainText("1/2〜1/4");
+  expect(requests).toBe(3);
+});
+
 test("メタデータの取得先は固定", async ({ request, baseURL }) => {
   for (const path of [
     "listing/yokado?url=https://example.invalid",
@@ -396,6 +442,7 @@ test("公式PDFを取得できない時は同じ号を直接開ける", async ({
       status: 503,
       headers: {
         "X-Flyer-Error": "pdf-403",
+        "X-Flyer-Ends-At": String(Date.now() + 86400000),
         "X-Flyer-Source": url,
         "X-Flyer-Period": encodeURIComponent("1/1〜1/2"),
       },

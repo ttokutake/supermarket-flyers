@@ -32,6 +32,7 @@ test("2本指で紙面だけを拡大・縮小し、1本指でスクロールで
       contentType: "application/pdf",
       body: pdf,
       headers: {
+        "X-Flyer-Ends-At": String(Date.now() + 86400000),
         "X-Flyer-Source": "https://urawa-corso.com/shop/pdfimage.jsp?id=1",
       },
     }),

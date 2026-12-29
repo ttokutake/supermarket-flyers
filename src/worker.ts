@@ -16,6 +16,7 @@ async function fuji(req: Request, headers: Headers, signal: AbortSignal) {
     signal,
     req.headers.get("X-Flyer-Period") ?? undefined,
   );
+  headers.set("X-Flyer-Ends-At", String(issue.endsAt));
   headers.set("X-Flyer-Source", issue.pdf);
   headers.set("X-Flyer-Period", issue.period);
   headers.set("X-Flyer-Periods", issue.periods);
