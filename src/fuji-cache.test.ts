@@ -53,6 +53,7 @@ async function visit(refresh = false, version: string | null = null) {
     body,
     cache: headers.get("X-Flyer-Cache"),
     version: headers.get("X-Flyer-Version"),
+    endsAt: Number(headers.get("X-Flyer-Ends-At")),
     hash: headers.get("X-Flyer-SHA256"),
     size: Number(headers.get("X-Flyer-Size")),
     modified: headers.get("X-Flyer-Last-Modified"),
@@ -170,6 +171,7 @@ test("同じURLで同サイズの差し替えも1時間後の閲覧で反映し�
   noStore = true;
   expect(await visit(false, fresh.version)).toMatchObject({
     cache: "BYPASS",
+    endsAt: Date.parse("2026-12-31T00:00:00+09:00"),
     status: 200,
     version: null,
   });

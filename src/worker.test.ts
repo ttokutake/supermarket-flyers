@@ -324,6 +324,10 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
   noStore = true;
   const uncached = await visit(newIssue, true);
   expect(uncached.status).toBe(200);
+  for (const response of [first, hit, forced, uncached])
+    expect(Number(response.headers.get("X-Flyer-Ends-At"))).toBe(
+      Date.parse("2026-12-25T00:00:00+09:00"),
+    );
   expect(uncached.headers.has("X-Flyer-Hint")).toBe(false);
   expect(uncached.headers.has("X-Flyer-Version")).toBe(false);
   pdfBlocked = true;

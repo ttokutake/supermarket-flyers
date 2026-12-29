@@ -25,6 +25,7 @@ async function serveFuji(
     signal,
     selected,
   );
+  res.setHeader("X-Flyer-Ends-At", String(endsAt));
   res.setHeader("X-Flyer-Periods", periods);
   res.setHeader("X-Flyer-Source", pdf);
   res.setHeader("X-Flyer-Period", period);
