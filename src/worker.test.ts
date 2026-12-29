@@ -78,6 +78,45 @@ test("Access 認証済みなら追加の登録なしで表示し、同一オリ�
   expect(fetch).not.toHaveBeenCalled();
 });
 
+test("静的資材の条件付きリクエストも認証、メソッド、存在確認を先に行う", async () => {
+  const path = "/assets/index-abcdefgh.css";
+  const assets: typeof files = {
+    ...files,
+    [path]: ["text/css", "body{}", '"current"'],
+  };
+  const check = (
+    url = path,
+    tag = 'W/"current"',
+    method = "GET",
+    ctx: Parameters<typeof serve>[2] = authenticated,
+  ) =>
+    serve(
+      new Request(origin + url, { method, headers: { "If-None-Match": tag } }),
+      {},
+      ctx,
+      assets,
+    );
+  for (const [url, method, ctx, status] of [
+    [path, "GET", {}, 403],
+    [path, "POST", authenticated, 403],
+    [`${path}?v=2`, "GET", authenticated, 403],
+    [`${path}.missing`, "GET", authenticated, 404],
+    ["/", "GET", authenticated, 200],
+  ] as const) {
+    const res = await check(url, "*", method, ctx);
+    expect(res.status).toBe(status);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(res.headers.has("etag")).toBe(false);
+  }
+  expect(await (await check(path, '"old"')).text()).toBe("body{}");
+  for (const tag of ['W/"current"', '"old", "current"', "*"]) {
+    const hit = await check(path, tag, "HEAD");
+    expect(hit.status).toBe(304);
+    expect(hit.body).toBeNull();
+    expect(hit.headers.get("etag")).toBe('W/"current"');
+  }
+});
+
 test("認証後は追加設定なしで公式の掲載情報を取得する", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-21T00:00:00+09:00"));
@@ -242,6 +281,7 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
   const original = await first.text();
   const hit = await visit(first);
   expect(hit.status).toBe(204);
+  expect(hit.headers.get("cache-control")).toBe("private, no-store");
   expect((await hit.arrayBuffer()).byteLength).toBe(0);
   expect([checks, downloads]).toEqual([2, 1]);
   const forced = await visit(hit, true);
@@ -276,6 +316,7 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
   ended = true;
   const expired = await visit(newIssue);
   expect(expired.status).toBe(503);
+  expect(expired.headers.get("cache-control")).toBe("private, no-store");
   expect(expired.headers.get("X-Flyer-Error")).toBe("ended");
   expect(expired.headers.has("X-Flyer-Source")).toBe(false);
   expect(downloads).toBe(previousDownloads);

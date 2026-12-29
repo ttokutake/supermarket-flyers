@@ -41,10 +41,14 @@ for (const path of [
   ...assets.map((name) => `/assets/${name}`),
   ...Object.keys(renderer).map((name) => `/fuji-reader/${name}`),
 ]) {
-  files[path] = [
-    types[extname(path)] ?? "text/plain",
-    readFileSync(root + path, path.endsWith(".png") ? "base64" : "utf8"),
-  ];
+  const body = readFileSync(
+    root + path,
+    path.endsWith(".png") ? "base64" : "utf8",
+  );
+  files[path] = [types[extname(path)] ?? "text/plain", body];
+  // Only Vite's allowlisted assets and the pinned PDF.js modules are reusable.
+  if (path.startsWith("/assets/") || path.endsWith(".mjs"))
+    files[path].push(`"${createHash("sha256").update(body).digest("hex")}"`);
 }
 mkdirSync(".worker", { recursive: true });
 writeFileSync(
