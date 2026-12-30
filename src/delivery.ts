@@ -39,7 +39,12 @@ async function readMetadata(response: Response, type = "text/html") {
   }
   const text = html + decoder.decode();
   if (type === "application/json") return text;
-  return text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  // Ignore script templates when searching for listings. These fragments
+  // are only for metadata extraction, never for rendering as HTML.
+  const markup = text.split(
+    /<script(?=[\s/>])[\s\S]*?(?:<\/script(?=[\s/>])[^>]*>|$)/gi,
+  );
+  return markup.join("\n");
 }
 
 async function readYaoko(now: Date, get: Get) {

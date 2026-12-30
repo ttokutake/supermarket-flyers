@@ -121,12 +121,14 @@ test("認証後は追加設定なしで公式の掲載情報を取得する", as
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-21T00:00:00+09:00"));
   const viewer = "https://inageya-web.net/daily_chirashi_a/";
+  const item = (url: string) =>
+    `<li><a url="${url}">スマホ版</a><span class="chirashiData">12/21〜12/23</span></li>`;
   vi.stubGlobal(
     "fetch",
     vi.fn(
       async () =>
         new Response(
-          `いなげや浦和ときわ店<li><a url="${viewer}">スマホ版</a><span class="chirashiData">12/21〜12/23</span></li>`,
+          `いなげや浦和ときわ店<script type="text/template">${item("https://inageya-web.net/daily_chirashi_b/")}</script >${item(viewer)}`,
           { headers: { "Content-Type": "text/html" } },
         ),
     ),
@@ -137,7 +139,8 @@ test("認証後は追加設定なしで公式の掲載情報を取得する", as
   const response = await serve(req, {}, authenticated, files);
   expect(fetch).toHaveBeenCalledWith(sources.inageya, expect.anything());
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ viewer });
+  expect(await response.json()).toEqual({ period: "12/21〜12/23", viewer });
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 test("画像の掲載情報は全取得先の保存条件と次の切替時刻に従う", async () => {

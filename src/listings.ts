@@ -113,13 +113,28 @@ export function issueUrl(raw: string) {
   if (!issuePattern.test(url)) throw Error("Unexpected issue");
   return url;
 }
+// Read text within the date label, including nested formatting. Never use
+// dates from attributes or from a promotion after the label.
+function labelPeriod(label: string, now: Date, container?: string) {
+  const parts = [];
+  let depth = 1;
+  for (const [, close, tag, text] of label.matchAll(
+    /<(\/?)([\w-]+)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'<>])*>|([^<]+)/g,
+  )) {
+    if (text) parts.push(text);
+    else if (tag.toLowerCase() === container) {
+      depth += close ? -1 : 1;
+      if (!depth) return period(parts.join(""), now);
+    }
+  }
+  if (!container) return period(parts.join(""), now);
+}
 export function currentIssue(html: string, now: Date) {
   const choices = [];
   for (const match of html.matchAll(
     /<a\s[^>]*href="[^"]*\/flyers\/00502\/\d+\/\d+"[^>]*>([\s\S]*?)<\/a>/gi,
   )) {
-    const label = match[1].replace(/<[^>]*>/g, "").trim();
-    const valid = period(label, now);
+    const valid = labelPeriod(match[1], now);
     if (valid)
       choices.push({
         days: valid.days,
@@ -157,8 +172,13 @@ export function inageya(html: string, now: Date): Listing {
     )?.[0];
     if (!tag) continue;
     const viewer = attribute(tag, "url");
-    const dates = li.split('class="chirashiData"')[1] ?? "";
-    const valid = period(dates.replace(/<[^>]*>/g, ""), now);
+    const dates = /<([a-z][\w-]*)\b[^>]*\sclass="chirashiData"[^>]*>/i.exec(li);
+    if (!dates) continue;
+    const valid = labelPeriod(
+      li.slice(dates.index + dates[0].length),
+      now,
+      dates[1].toLowerCase(),
+    );
     if (valid && verticalViewer(viewer)) return { period: valid.label, viewer };
   }
   throw Error("No current viewer");
