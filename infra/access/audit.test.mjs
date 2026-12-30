@@ -22,14 +22,13 @@ test("CI validates the checked-in Access declaration with the workflow parser", 
   const edited = (patch) =>
     `${JSON.stringify({ ...declared, ...patch }, null, 2)}\n`;
   for (const text of [
-    edited({ email_aliases: ["owner"] }),
+    edited({ email_aliases: ["owner", "partner"] }),
     edited({ auto_redirect: false }),
-    edited({ email_aliases: ["owner", "partner", "guest"] }),
     JSON.stringify(declared),
     duplicateVersion,
     edited({ google_idp_selector: "invalid" }),
     edited({ app_hours: 0 }),
-    edited({ policy_hours: 745 }),
+    edited({ policy_hours: 730 }),
     edited({ extra: true }),
   ])
     assert.throws(() => parseDeclaration(text));
@@ -223,8 +222,6 @@ function fixture() {
     precedence: 1,
     auto_redirect: true,
     app_hours: 24,
-    policy_hours: 730,
-    email_aliases: ["owner", "partner"],
     google_idp_selector: googleSelector(env.ACCESS_ACCOUNT_ID, id(3)),
   };
   const raw = (d) => `${JSON.stringify(d, null, 2)}\n`;
@@ -613,13 +610,27 @@ test("read failures stop at the failed GET without exposing API details", async 
   }
 });
 
+test("only the previous main can use the exact old policy fields", async () => {
+  const f = fixture();
+  const current = f.raw(f.baseline);
+  const { google_idp_selector, ...app } = f.baseline;
+  const previous = f.raw({
+    ...app,
+    policy_hours: 730,
+    email_aliases: ["owner", "partner"],
+    google_idp_selector,
+  });
+  assert.throws(() => parseDeclaration(previous));
+  const result = await checkAccess(f.env, previous, current, f.request);
+  assert.equal(result.status, "MATCH: DECLARED");
+});
+
 test("a proposal cannot replace the trusted identity or precedence", async () => {
   const f = fixture();
   for (const patch of [
     { google_idp_selector: "0".repeat(64) },
     { precedence: 2 },
     { policyPin: "a".repeat(64) },
-    { policy_hours: 24 },
     { auto_redirect: false },
   ]) {
     const result = await checkAccess(

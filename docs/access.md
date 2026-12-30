@@ -4,13 +4,18 @@
 
 ## ビルドと配信
 
-リポジトリのルートで `pnpm install --frozen-lockfile` の後に実行します。以下の確認には本番の認証情報は不要です。
+リポジトリのルートで `pnpm install --frozen-lockfile` の後に実行します。Wrangler は [CI](../.github/workflows/ci.yml) の `WRANGLER_VERSION` を使います。本番の認証情報は不要です。
 
 ```sh
 pnpm build
 export RUNNER_TEMP="$(mktemp -d)" WRANGLER_SEND_METRICS=false
 export WRANGLER_PACKAGE="$RUNNER_TEMP/cli/node_modules/wrangler/package.json"
-npm install --prefix "$RUNNER_TEMP/cli" --ignore-scripts --min-release-age=3 --no-audit --no-fund wrangler@4.176.0
+WRANGLER_VERSION=$(awk -F'"' '
+  /^  WRANGLER_VERSION:/ { count++ }
+  /^  WRANGLER_VERSION: "[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*$/ { version = $2 }
+  END { if (count == 1) print version }
+' .github/workflows/ci.yml)
+npm install --prefix "$RUNNER_TEMP/cli" --ignore-scripts --min-release-age=3 --no-audit --no-fund "wrangler@${WRANGLER_VERSION:?Check WRANGLER_VERSION in ci.yml}"
 cli="$RUNNER_TEMP/cli/node_modules/.bin/wrangler"
 "$cli" deploy --config wrangler.jsonc --dry-run --outdir "$RUNNER_TEMP/bundle"
 mkdir "$RUNNER_TEMP/release"
@@ -36,7 +41,7 @@ node --permission --allow-fs-read="$PWD/infra/access" infra/access/audit.test.mj
 
 [宣言](../infra/access/access.json) とチラシの本番設定を GET で照合します。Worker のホストと宛先、アプリの期限、Google IdP、自動転送、一覧と詳細の AUD の一致、唯一のポリシー ID と優先順位、匿名リクエストのログイン転送を確認します。共通ポリシーは確認済みのアカウントと ID の組から計算した SHA-256 で固定します。宣言ファイルからは変更できません。
 
-ポリシーの本文、許可先、利用数、他アプリへの割り当ては監査しません。旧形式との互換用に残る `policy_hours`、`email_aliases` は本番の照合対象外です。アプリの監査だけでは実効期限や利用者を証明できません。
+ポリシーの本文、許可先、利用数、他アプリへの割り当ては監査しません。アプリの監査だけでは実効期限や利用者を証明できません。
 
 PR では実環境に接続せず、宣言と模擬 API をテストします。保護された main では `verify` 成功後に [CI の `audit` ジョブ](../.github/workflows/ci.yml) が変更前の宣言と本番を確認します。不一致や読取失敗時は配信を止めます。
 
