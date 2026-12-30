@@ -38,13 +38,13 @@ node --permission --allow-fs-read="$PWD/infra/access" infra/access/audit.test.mj
 
 ポリシーの本文、許可先、利用数、他アプリへの割り当ては監査しません。旧形式との互換用に残る `policy_hours`、`email_aliases` は本番の照合対象外です。アプリの監査だけでは実効期限や利用者を証明できません。
 
-[PR・日次監査](../.github/workflows/access-drift.yml) は同じキューで順に実行します。監査を行うジョブは保護された main のコードを使い、PR からは対象 SHA の宣言だけを読みます。状態を書き込むジョブには Cloudflare の認証情報を渡しません。
+[PR・日次監査](../.github/workflows/access-audit.yml) は同じキューで順に実行します。監査を行うジョブは保護された main のコードを使い、PR からは対象 SHA の宣言だけを読みます。状態を書き込むジョブには Cloudflare の認証情報を渡しません。
 
 - 同一リポジトリから main への PR は CI 完了後に照合します。毎日 07:17 JST には、開いている全対象 PR の合格をいったん保留にし、main と各 PR を本番と照合します。main が一致しても各 PR の合格には個別の照合が必要です。
 - 期限の差分を直す PR は、本番とアプリ期限が一致し、未認証拒否を含む全検査に通れば合格します。main の不一致は日次実行の失敗として残ります。権限不足や取得失敗では合格にしません。割り当てなど宣言で直せない差分は管理者が復旧します。
 - main のルールでは既存の `verify` と CodeQL を維持し、GitHub Actions が記録する `Workers Builds / production drift` を必須にします。再照合には PR 更新、PR の CI 再実行、または次の日次監査を使います。過去の監査の再実行では結果を上書きしません。
 - [定期実行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) が遅延・停止した場合や GitHub に保留を書き込めない場合は以前の結果が残り得ます。実行履歴の `schedule` を対象に日時・実行 ID・結論と `main MATCH: DECLARED` を確認します。
-- [配信前監査](../.github/workflows/access-audit.yml) は保護された main への push ごとに実行します。配信には同じ SHA での成功が必要です。どの監査も Access を更新しません。
+- [CI の配信前監査](../.github/workflows/ci.yml) は保護された main で `verify` が成功した後、配信用の認証情報を持たない `audit` ジョブで実行します。どの監査も Access を更新しません。
 
 [セッションの優先順位](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/) により、該当ポリシーに明示した期限がアプリの既定期限に優先します。
 

@@ -94,7 +94,7 @@ jobs:
           test "$(cat "$RUNNER_TEMP/tested.sha256")" = "$(sha256sum index.js | cut -d' ' -f1)"
           echo "manifest=$(sha256sum "$RUNNER_TEMP/manifest" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Save only the verified Worker and config for this main run
-        if: >-
+        if: &production >-
           github.event_name == 'push' && github.ref == 'refs/heads/main' &&
           github.ref_protected && github.run_attempt == '1' &&
           github.repository == 'ttokutake/supermarket-flyers'
@@ -126,12 +126,29 @@ jobs:
           E2E_RESULT: ${{ needs.e2e.result }}
         run: test "$CHECKS_RESULT" = success && test "$E2E_RESULT" = success
 
+  audit:
+    needs: verify
+    if: *production
+    runs-on: ubuntu-latest
+    environment: cloudflare-read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: Check the Access declaration against production
+        run: node infra/access/run-declaration.mjs main
+        env:
+          ACCESS_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+
   publish:
-    needs: [verify, e2e]
-    if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && github.run_attempt == '1' &&
-      github.repository == 'ttokutake/supermarket-flyers'
+    needs: [verify, e2e, audit]
+    if: *production
     concurrency:
       group: supermarket-flyers-production
       cancel-in-progress: false
@@ -143,7 +160,7 @@ jobs:
       checks: read
       contents: read
     steps:
-      - name: Require successful CodeQL and Access runs for this commit
+      - name: Require a successful CodeQL run for this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -164,17 +181,6 @@ jobs:
             esac
           done
           test "$result" = success || { echo 'Timed out waiting for CodeQL'; exit 1; }
-          runs="repos/$GITHUB_REPOSITORY/actions/workflows/access-audit.yml/runs"
-          for attempt in {1..60}; do
-            result=$(gh api "$runs?branch=main&event=push&head_sha=$GITHUB_SHA" \
-              --jq 'if .total_count == 1 then .workflow_runs[0].conclusion // "waiting" elif .total_count == 0 then "waiting" else "ambiguous" end')
-            case "$result" in
-              success) break ;;
-              waiting) sleep 10 ;;
-              *) echo "access-audit: $result"; exit 1 ;;
-            esac
-          done
-          test "$result" = success || { echo "Timed out waiting for access-audit"; exit 1; }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "26"
