@@ -14,7 +14,7 @@ const hex = (v, n) =>
   typeof v === "string" && v.length === n && /^[a-f0-9]+$/.test(v);
 const hours = (n) => Number.isInteger(n) && n >= 1 && n <= 744;
 
-export function parseDeclaration(raw) {
+export function parseDeclaration(raw, previous = false) {
   checked(typeof raw === "string" && raw.length <= 1024);
   const d = JSON.parse(raw);
   const canonical = {
@@ -25,9 +25,12 @@ export function parseDeclaration(raw) {
     precedence: d.precedence,
     auto_redirect: true,
     app_hours: d.app_hours,
-    // Keep v1 compatible with the previous main declaration.
-    policy_hours: 730,
-    email_aliases: ["owner", "partner"],
+    // Only the first push after removal has these fields in its parent.
+    ...(previous &&
+      Object.hasOwn(d, "policy_hours") && {
+        policy_hours: 730,
+        email_aliases: ["owner", "partner"],
+      }),
     google_idp_selector: d.google_idp_selector,
   };
   checked(
@@ -112,7 +115,7 @@ export async function checkAccess(
   const progress = { stage: "CONTEXT" };
   try {
     checked(credentials(env));
-    const trusted = parseDeclaration(trustedRaw);
+    const trusted = parseDeclaration(trustedRaw, true);
     const proposed = parseDeclaration(proposedRaw);
     checked(
       trusted.google_idp_selector === proposed.google_idp_selector &&
