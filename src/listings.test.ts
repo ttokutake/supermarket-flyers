@@ -126,6 +126,11 @@ test("先行号から同じ店の期間内の号だけを選ぶ", () => {
   expect(currentIssue(links, now)).toBe(
     "https://promo.hatobase.jp/flyers/00502/6/88",
   );
+  const dates =
+    '<a href="/flyers/00502/7/99"><span title="A > B 12/21〜12/21">12/15〜12/18</span></a><a href="/flyers/00502/6/88"><b>12/19</b>〜<b>12/21</b></a>';
+  expect(currentIssue(dates, now)).toBe(
+    "https://promo.hatobase.jp/flyers/00502/6/88",
+  );
   expect(() => issueUrl("https://example.org/flyers/00502/6/88")).toThrow();
   expect(() => issueUrl("/flyers/00999/6/88")).toThrow();
   expect(() => issueUrl("/flyers/00502/6/88?x=1")).toThrow();
@@ -150,6 +155,13 @@ test("いなげやは店舗ページが案内する有効なスマホ版に限�
   const url = "https://inageya-web.net/daily_chirashi_a?utm_source=web";
   const html = `いなげや浦和ときわ店<li>スマホ版<a url="${url}"></a><div class="chirashiData">12/19（土）～12/22（火）</div></li>`;
   expect(inageya(html, now).viewer).toBe(url);
+  const unrelated = html
+    .replace("12/19（土）～12/22（火）", "未定")
+    .replace("</li>", "<p>ポイントキャンペーン 12/20〜12/22</p></li>");
+  expect(() => inageya(unrelated, now)).toThrow("No current viewer");
+  expect(inageya(html.replace("12/19", "<div>12/19</div>"), now).period).toBe(
+    "12/19〜12/22",
+  );
   expect(() => inageya(html, new Date("2026-12-23"))).toThrow();
   expect(verticalViewer(url.replace("inageya-web.net", "example.org"))).toBe(
     false,
