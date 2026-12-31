@@ -24,7 +24,7 @@ function target(app, e, env) {
     !equal(app.self_hosted_domains, [uri])
   )
     return false;
-  // A worker binding alone doesn't establish the public hostname.
+  // Worker との紐付けだけでは公開ホスト名を確認できない。
   return (
     (app.domain === uri ||
       equal(app.self_hosted_domains, [uri]) ||
@@ -45,7 +45,7 @@ function unrelated(app, ownHost, account, workerIds) {
     !app.policies.every((p) => text(p?.id, uuid))
   )
     return false;
-  // Only an exact single-Worker binding is disjoint by ID alone.
+  // ID だけで別の宛先と判断できるのは、単一の Worker に厳密に紐付いている場合だけ。
   const dest = one(app.destinations);
   if (dest?.type === "worker") {
     const id = dest.worker_id;
@@ -153,8 +153,8 @@ export async function audit(env, input, request, progress = {}) {
   }
   progress.stage = "LIST_PAGINATION";
   checked(validPage(info, 1, apps.length));
-  // Without a total, a short first page alone cannot prove completeness.
-  // Require an empty next page, with no contradictory metadata.
+  // 総件数が不明な場合、最初のページの件数が少なくても全件取得したとは限らない。
+  // 次のページが空で、メタデータにも矛盾がないことを確認する。
   if (info.total_count === undefined) {
     progress.stage = "LIST_NEXT_READ";
     checked(apps.length < 50);

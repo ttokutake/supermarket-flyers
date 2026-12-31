@@ -5,7 +5,7 @@ import { defineConfig } from "vite";
 import { listings } from "./server.ts";
 
 export default defineConfig(({ isPreview, mode }) => {
-  // Only the official Fuji PDF is rendered. No upload or persistent file store.
+  // 描画対象は富士ガーデンの公式 PDF のみ。アップロードもファイルの永続保存も行わない。
   const publicDir = "node_modules/.official-viewer";
   if (!isPreview && mode !== "test") {
     cpSync("src/pwa", publicDir, { recursive: true });

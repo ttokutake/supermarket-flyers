@@ -9,8 +9,8 @@ type Assets = Record<
   [mime: string, body: string | Uint8Array<ArrayBuffer>, etag?: string]
 >;
 
-// An untrusted hint can only suppress a body to its own caller. Never use it
-// for authorization, to select a URL, or as content for another request.
+// 信頼できないヒントは、その送信元への応答本文を省くためだけに使う。
+// 認可や URL の選択には使わず、別のリクエストの内容にも含めない。
 async function fuji(req: Request, headers: Headers, signal: AbortSignal) {
   const issue = await fujiIssue(
     signal,
@@ -78,7 +78,7 @@ export async function serve(
   });
   const deny = () => new Response(null, { status: 403, headers });
   const url = new URL(req.url);
-  // Access owns the Google sign-in and email policy. Only trust the runtime.
+  // Google ログインとメールアドレスの許可判定は Access が担う。ランタイムだけを信頼する。
   if (url.protocol !== "https:" || !ctx.access || url.search) return deny();
   const path = url.pathname;
   if (!path.startsWith("/listing/")) {
@@ -88,7 +88,7 @@ export async function serve(
     const etag = file[2];
     if (etag) {
       headers.set("Cache-Control", "private, no-cache, must-revalidate");
-      // The same file may be transferred with different content encodings.
+      // 同じファイルでも転送時のコンテンツ符号化が異なる場合がある。
       headers.set("ETag", `W/${etag}`);
       const condition = req.headers.get("If-None-Match");
       if (
@@ -118,7 +118,7 @@ export async function serve(
         )
       )
         return deny();
-      // workerd represents an empty POST as a stream. Stop at the first byte.
+      // workerd は空の POST もストリームとして扱う。1バイトでも届いたら処理を止める。
       if (req.body) {
         for await (const chunk of req.body) {
           if (chunk.byteLength) return deny();

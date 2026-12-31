@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname } from "node:path";
 
-// Cloudflare's Static Assets router does not propagate ctx.access. Embed only
-// the known assets so every request reaches the same authorization gate.
+// Cloudflare の Static Assets ルーターは ctx.access を引き継がない。
+// すべてのリクエストが同じ認可処理を通るよう、既知の資材だけを埋め込む。
 const root = "dist";
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -15,7 +15,7 @@ const types = {
   ".png": "image/png",
 };
 const files = {};
-// Verify the renderer copied from the locked pdfjs-dist package.
+// バージョンを固定した pdfjs-dist からコピーしたレンダラーを検証する。
 const renderer = {
   "pdf.min.mjs":
     "e0be3863c23c8af2305b16548febd58e7f8874a460253317d7771cddbc1c0f6d",
@@ -46,7 +46,7 @@ for (const path of [
     path.endsWith(".png") ? "base64" : "utf8",
   );
   files[path] = [types[extname(path)] ?? "text/plain", body];
-  // Only Vite's allowlisted assets and the pinned PDF.js modules are reusable.
+  // 再利用できるのは許可リストにある Vite の資材と、バージョンを固定した PDF.js モジュールだけ。
   if (path.startsWith("/assets/") || path.endsWith(".mjs"))
     files[path].push(`"${createHash("sha256").update(body).digest("hex")}"`);
 }

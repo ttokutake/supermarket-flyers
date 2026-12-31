@@ -24,11 +24,11 @@ type DisplayedPaper = {
   hint: string | null;
 };
 let displayed: DisplayedPaper | undefined;
-// Share only the renderer. Each viewing still owns and destroys its document.
+// 共有するのはレンダラーだけ。文書は表示ごとに個別に管理し、破棄する。
 let renderer: InstanceType<Reader["PDFWorker"]> | undefined;
 let idle: number | undefined;
 let expiry: number | undefined;
-// One detached first page. Never reuse it without a matching 204.
+// DOM から外した先頭ページを1枚だけ保持し、版が一致する 204 応答があった場合だけ再利用する。
 let parked: { canvas: HTMLCanvasElement; until: number } | undefined;
 let release: number | undefined;
 function discardPage() {
@@ -85,7 +85,7 @@ export async function fetchFuji(
     response.headers.get("X-Flyer-Version") !== saved.version ||
     Number(response.headers.get("X-Flyer-Size")) !== saved.blob.size
   ) {
-    // A tab can lose its in-memory copy while the server checks the issue.
+    // サーバーが掲載号を確認している間に、タブ内のメモリから紙面が消えることがある。
     forgetFuji();
     return send();
   }
@@ -116,7 +116,7 @@ export async function openFuji(response: Response, signal: AbortSignal) {
       blob,
       hint: response.headers.get("X-Flyer-Hint"),
     };
-  // PDF.js transfers its buffer to the worker. Keep an immutable Blob for a 204.
+  // PDF.js はバッファを Worker に転送するため、204 応答に備えて不変の Blob を保持する。
   const data = await blob.arrayBuffer();
   signal.throwIfAborted();
   pdf.GlobalWorkerOptions.workerSrc = "/fuji-reader/pdf.worker.min.mjs";

@@ -351,7 +351,7 @@ test("富士は掲載終了時に通信せず紙面を閉じ、更新で予告�
   let requests = 0;
   await page.route("**/listing/fuji", (route) => {
     requests++;
-    // No reuse headers. A late response must not put the old issue back.
+    // 再利用を指示するヘッダーは付けない。遅れて届いた応答で古い号を再表示しない。
     const next = requests === 3;
     return route.fulfill({
       contentType: "application/pdf",

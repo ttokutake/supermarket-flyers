@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { listings } from "../server";
 import { sources } from "./official";
 
-// Exercise the real guarded handler with a simulated Corso site and a fake clock.
+// コルソのサイトと時計を模擬し、保護処理を含む実際のハンドラーをテストする。
 async function visit(refresh = false, version: string | null = null) {
   const origin = "http://127.0.0.1:4188";
   const socket = {

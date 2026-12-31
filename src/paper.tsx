@@ -23,7 +23,7 @@ function useZoom() {
       };
       const next = Math.min(400, Math.max(100, Math.round(value)));
       const ratio = next / from.zoom;
-      // Resize and adjust the scroll position together, before the next touch.
+      // 次のタッチイベントまでに、サイズとスクロール位置を同時に調整する。
       paper.style.setProperty("--size", `${next}%`);
       paper.scrollTo(
         next === 100 ? 0 : from.x * ratio - x,
@@ -67,7 +67,7 @@ function useZoom() {
     const reset = () => {
       pinch = undefined;
     };
-    // React delegates touchstart passively. Only this paper needs to cancel it.
+    // React の touchstart はパッシブリスナーに委譲される。紙面内だけは既定の動作を抑止する必要がある。
     paper.addEventListener("touchstart", touch, { passive: false });
     paper.addEventListener("touchmove", touch, { passive: true });
     paper.addEventListener("touchend", reset);

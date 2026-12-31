@@ -4,7 +4,7 @@ import { corsoPdf } from "./official.ts";
 
 const limit = 12 * 1024 * 1024;
 
-// Only the stage and HTTP status may reach the authenticated viewer.
+// 認証済みの閲覧者に伝えてよいのは、処理段階と HTTP ステータスだけ。
 export class CorsoError extends Error {}
 
 export async function fetchCorso(
@@ -30,7 +30,7 @@ export async function fetchCorso(
   return response;
 }
 
-// Respect explicit cache rules on every response, including redirects.
+// 転送を含むすべての応答で、明示されたキャッシュ指示に従う。
 export function allowsReuse(headers: Headers) {
   return !(
     ["cache-control", "pragma", "expires", "age"].some((key) =>
@@ -43,7 +43,7 @@ export function reuseUntil(headers: Headers, now: number) {
   return allowsReuse(headers) ? now + 7 * 86400000 : 0;
 }
 
-// Internal only. The sole caller supplies the URL from the verified Corso article.
+// 内部専用。唯一の呼び出し元が、検証済みのコルソの記事から取得した URL を渡す。
 export async function readPaper(url: string, signal: AbortSignal) {
   if (!corsoPdf.test(url) || new URL(url).href !== url)
     throw Error("Invalid paper");
