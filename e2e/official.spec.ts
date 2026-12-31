@@ -551,3 +551,33 @@ test("ホーム画面からの復帰時に認証が切れていたらページ�
   await expect(page.getByRole("heading", { name: "Login" })).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(0);
 });
+
+test("同じタブでは再取得せず、URL変更とキーボード移動で選択と表示を揃える", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  await page.route("**/listing/*", (route) => {
+    requests.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 503 });
+  });
+  await page.goto("/");
+  await expect(page.locator("#go")).toBeVisible();
+  await page.locator("#yokado").click();
+  await page.evaluate(() => {
+    location.hash = "inageya";
+  });
+  await expect(page.locator("#go")).toHaveAttribute("href", sources.inageya);
+  await expect(page.locator("#inageya")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.locator("#inageya").press("ArrowRight");
+  await expect(page.locator("#yokado")).toBeFocused();
+  await expect(page).toHaveURL(/#yokado$/);
+  await expect(page.locator("#go")).toHaveAttribute("href", sources.yokado);
+  expect(requests).toEqual([
+    "/listing/yokado",
+    "/listing/inageya",
+    "/listing/yokado",
+  ]);
+});

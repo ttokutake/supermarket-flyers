@@ -6,7 +6,8 @@
 
 | ファイル                                | 責務                                                 |
 | --------------------------------------- | ---------------------------------------------------- |
-| `index.html`、`src/today.ts`            | タブ、紙面、拡大率、読み込み中の中断と失敗表示       |
+| `index.html`、`src/today.tsx`           | React の店舗タブ、公式ビューアと失敗時の案内         |
+| `src/use-flyer.ts`、`src/paper.tsx`     | 掲載情報の取得と中断、紙面の切り替えと拡大           |
 | `src/stores.ts`、`src/official.ts`      | 店舗の順序、URL のハッシュ、配信先とリンクの検査     |
 | `server.ts`、`src/worker.ts`            | Vite のループバック限定 API と、Access 配下の Worker |
 | `src/listings.ts`、`src/delivery.ts`    | 店舗別の固定取得先、掲載期間、号の選択               |
