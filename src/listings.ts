@@ -62,14 +62,14 @@ export function yaokoPages(
 
 const day = 86400000;
 const datePattern =
-  /(\d{1,2})\s*[月/]\s*(\d{1,2})日?(?:\s*\([日月火水木金土]\))?\s*(?:〜|~|～|－|-)\s*(?:(\d{1,2})\s*[月/]\s*)?(\d{1,2})日?/;
+  /(\d{1,2})\s*[月/]\s*(\d{1,2})日?(?:\s*\([日月火水木金土]\))?\s*([〜~～－・-])\s*(?:(\d{1,2})\s*[月/]\s*)?(\d{1,2})日?/;
 function jst(now: Date) {
   return new Date(now.getTime() + 9 * 3600000);
 }
 export function period(text: string, now: Date, posted?: string) {
   const m = text.normalize("NFKC").match(datePattern);
   if (!m) return;
-  const [sm, sd, em, ed] = [+m[1], +m[2], +(m[3] || m[1]), +m[4]];
+  const [sm, sd, em, ed] = [+m[1], +m[2], +(m[4] || m[1]), +m[5]];
   const d = jst(now);
   const today = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
   for (const year of [
@@ -82,6 +82,7 @@ export function period(text: string, now: Date, posted?: string) {
     if (
       new Date(start).getUTCMonth() !== sm - 1 ||
       new Date(end).getUTCMonth() !== em - 1 ||
+      (m[3] === "・" && end - start !== day) ||
       end < start ||
       end - start > 62 * day
     )

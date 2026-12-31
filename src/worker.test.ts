@@ -143,6 +143,39 @@ test("認証後は追加設定なしで公式の掲載情報を取得する", as
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+test("ヨーカドーの連日特集が転送先なら、長期掲載の別紙を取得しない", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-31T12:00:00+09:00"));
+  const path = "/flyers/00502/7/99";
+  const label = "12/30(水)・12/31(木)　特集";
+  const image =
+    "https://content.hatobase.jp/flyer_details/1/main_image_1.progressive.jpeg";
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    calls.push(url);
+    if (url === sources.yokado)
+      return new Response(null, { status: 307, headers: { Location: path } });
+    return new Response(
+      `<meta name="description" content="${label}">
+      <a href="/flyers/00502/5/77">12/25〜1/3</a>
+      <a href="/flyers/00502/6/88">12/28〜12/31</a>
+      <a href="${path}">${label}</a>
+      <img alt="イトーヨーカドー 浦和店 ${label}" src="${image}">`,
+      { headers: { "Content-Type": "text/html", "Cache-Control": "no-store" } },
+    );
+  });
+  const request = new Request(`${origin}/listing/yokado`, {
+    headers: { "Sec-Fetch-Site": "same-origin" },
+  });
+  const result = await serve(request, {}, authenticated, files);
+  expect(calls).toEqual([sources.yokado, new URL(path, sources.yokado).href]);
+  expect(await result.json()).toEqual({
+    period: "12/30〜12/31",
+    images: [image],
+    reuseUntil: 0,
+  });
+});
+
 test("画像の掲載情報は全取得先の保存条件と次の切替時刻に従う", async () => {
   vi.useFakeTimers();
   const now = Date.parse("2026-12-21T12:00:00+09:00");
