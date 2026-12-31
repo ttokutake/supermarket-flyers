@@ -120,6 +120,26 @@ test("日本の深夜・年またぎ・期限切れ・予告を区別する", ()
   expect(period("12/22〜12/26", now)).toBeUndefined();
   expect(period("12/21〜12/32", now)).toBeUndefined();
 });
+test("中黒の2日間は隣接日だけを対象にし、日本時間の翌日には除外する", () => {
+  const label = "12/30(水)・12/31(木)";
+  const start = Date.parse("2026-12-30T00:00:00+09:00");
+  const end = Date.parse("2027-01-01T00:00:00+09:00");
+  expect(period(label, new Date(start - 1))).toBeUndefined();
+  for (const at of [start, end - 1]) {
+    expect(period(label, new Date(at))).toMatchObject({
+      label: "12/30〜12/31",
+      days: 2,
+      endsAt: end,
+    });
+  }
+  expect(period(label, new Date(end))).toBeUndefined();
+  expect(period("12/30・31", new Date(start))?.days).toBe(2);
+  expect(period("12/29・31", new Date(start))).toBeUndefined();
+  expect(period("12/29・12/31", new Date(start))).toBeUndefined();
+  expect(period("12/31・1/1", new Date(end))?.days).toBe(2);
+  expect(period("12/25〜1/3", new Date(end))?.days).toBe(10);
+});
+
 test("先行号から同じ店の期間内の号だけを選ぶ", () => {
   const links =
     '<a href="/flyers/00502/7/99">12/22〜12/24</a><a href="/flyers/00502/6/88">12/19〜12/21</a>';
