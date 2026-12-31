@@ -39,8 +39,8 @@ async function readMetadata(response: Response, type = "text/html") {
   }
   const text = html + decoder.decode();
   if (type === "application/json") return text;
-  // Ignore script templates when searching for listings. These fragments
-  // are only for metadata extraction, never for rendering as HTML.
+  // チラシの検索時は script 内のテンプレートを除外する。
+  // 残った断片はメタデータの抽出にだけ使い、HTML として描画しない。
   const markup = text.split(
     /<script(?=[\s/>])[\s\S]*?(?:<\/script(?=[\s/>])[^>]*>|$)/gi,
   );
@@ -63,7 +63,7 @@ async function readYaoko(now: Date, get: Get) {
 
 async function readYokado(now: Date, get: Get) {
   const metadata = async (url: string) => readMetadata(await get(url));
-  // Only a published /new redirect and, if needed, one linked issue for this store.
+  // 公式の /new の転送先をたどり、必要な場合だけリンク先の同じ店舗の別の号を1件取得する。
   const r = await get(sources.yokado);
   await r.body?.cancel();
   const location = r.headers.get("location");
@@ -80,8 +80,8 @@ async function readYokado(now: Date, get: Get) {
 
 export async function readListing(path: string, signal: AbortSignal) {
   const now = new Date();
-  // Both stores use whole shopping days in Japan. Never carry a selection
-  // across midnight, even when this issue will still be available tomorrow.
+  // 両店とも販売期間は日本時間の日単位で判定する。
+  // 翌日も閲覧できる号を選んでも、日付をまたいで選択を引き継がない。
   const midnight =
     Math.floor((+now + 9 * 3600000) / 86400000) * 86400000 + 15 * 3600000;
   let until = Math.min(+now + revisitMs, midnight);

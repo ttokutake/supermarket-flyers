@@ -5,7 +5,7 @@ import { audit } from "./audit.mjs";
 import { checked } from "./validation.mjs";
 import { lookup } from "./worker.mjs";
 
-// Only trusted main supplies the pin. Never read it from the declaration or environment.
+// 固定値は信頼できる main のコードだけで定める。宣言や環境変数からは読み込まない。
 const trustedPolicyPin =
   "f1d9419e8c306694a83fdb86eaa2afcf99a73396816546bb7ac27611e9082b5e";
 const repo = "ttokutake/supermarket-flyers";
@@ -25,7 +25,7 @@ export function parseDeclaration(raw, previous = false) {
     precedence: d.precedence,
     auto_redirect: true,
     app_hours: d.app_hours,
-    // Only the first push after removal has these fields in its parent.
+    // 削除した項目が親コミットに残るのは、削除後最初の push のみ。
     ...(previous &&
       Object.hasOwn(d, "policy_hours") && {
         policy_hours: 730,
@@ -44,7 +44,7 @@ export function parseDeclaration(raw, previous = false) {
   return d;
 }
 
-// Keep the selector namespace so the pinned Google IdP stays valid.
+// 固定済みの Google IdP が引き続き一致するよう、セレクターの名前空間を維持する。
 export function googleSelector(account, googleIdp) {
   return createHash("sha256")
     .update(
@@ -103,7 +103,7 @@ function credentials(env) {
   );
 }
 
-// Only fixed stage names may leave the audit. Never print API bodies or addresses.
+// 監査の外に出すのは固定の処理段階名だけ。API の応答本文やアドレスは出力しない。
 export async function checkAccess(
   policyPin,
   env,

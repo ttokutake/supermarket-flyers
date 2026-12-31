@@ -7,8 +7,8 @@ import {
   yaokoImage,
 } from "./official.ts";
 
-// The public viewer lists issues in display order. Match both its publication
-// window and the shopping dates printed in the title, in Japan time.
+// 公式ビューアの表示順に各号を確認する。公開期間とタイトルに記載された販売期間の
+// 両方に当てはまるかを日本時間で判定する。
 export function yaokoIssue(payload: unknown, now: Date) {
   const data = (
     payload as {
@@ -87,8 +87,8 @@ export function period(text: string, now: Date, posted?: string) {
       end - start > 62 * day
     )
       continue;
-    // Corso omits the year. Resolve it near the posting date so a past
-    // sale cannot reappear as next year's preview.
+    // コルソでは年が省略される。過去のセールを翌年の予告として再表示しないよう、
+    // 投稿日に近い年を選ぶ。
     if (
       posted ? Math.abs(start - Date.parse(posted)) > 182 * day : start > today
     )
@@ -114,8 +114,8 @@ export function issueUrl(raw: string) {
   if (!issuePattern.test(url)) throw Error("Unexpected issue");
   return url;
 }
-// Read text within the date label, including nested formatting. Never use
-// dates from attributes or from a promotion after the label.
+// 日付ラベル内は、書式タグの内側も含めてテキストを読む。
+// 属性やラベルの後に続く販促文の日付は使わない。
 function labelPeriod(label: string, now: Date, container?: string) {
   const parts = [];
   let depth = 1;
@@ -185,7 +185,7 @@ export function inageya(html: string, now: Date): Listing {
   throw Error("No current viewer");
 }
 
-// Only the dated news entry and its own PDF link, never adjacent promotions.
+// 日付のある新着記事とその記事の PDF リンクだけを使い、隣の販促情報は含めない。
 export function fujiArticle(html: string, now: Date, selected?: string) {
   const entries = [];
   for (const [, posted, tag, title] of html.matchAll(
@@ -210,7 +210,7 @@ export function fujiArticle(html: string, now: Date, selected?: string) {
         endsAt: valid.endsAt,
       });
   }
-  // Keep Corso order within each group. A client can only select a listed period.
+  // 各グループ内はコルソの掲載順を保つ。クライアントが選べるのは一覧にある期間だけ。
   entries.sort((a, b) => Number(a.upcoming) - Number(b.upcoming));
   const entry =
     entries.find((e) => encodeURIComponent(e.period) === selected) ??

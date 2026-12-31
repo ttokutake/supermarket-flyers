@@ -275,7 +275,7 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
           "X-Flyer-Error": "upstream detail",
         },
       });
-    // Corso can return the expiry page with HTTP 200 when no language is sent.
+    // 言語を指定しないと、コルソが公開終了ページを HTTP 200 で返すことがある。
     if (url === news && (ended || !headers.has("Accept-Language")))
       return new Response(
         '<article><div class="out_term">この情報は公開期間が終了しています。</div></article>',
@@ -307,7 +307,7 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
       authenticated,
       files,
     );
-  // workerd can expose a stream even for a zero-byte POST.
+  // 本文が 0 バイトの POST でも、workerd がストリームを返すことがある。
   const empty = new Request(post({ "Content-Length": "0" }), { body: "" });
   expect(empty.body).not.toBeNull();
   const first = await serve(empty, {}, authenticated, files);

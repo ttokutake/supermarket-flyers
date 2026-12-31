@@ -66,7 +66,7 @@ function watchFujiEnd(
     if (signal.aborted) return;
     const remaining = endsAt - Date.now();
     if (remaining > 0) {
-      // A published preview may be more than one browser timeout away.
+      // 公開済みの予告号は、掲載終了までの時間がブラウザのタイマー1回分の上限を超えることがある。
       deadline = window.setTimeout(check, Math.min(remaining, 2_147_483_647));
       return;
     }
@@ -146,8 +146,8 @@ async function loadFuji(
 
 export function useFlyer(id: Store["id"], refresh: boolean, selected?: string) {
   const [flyer, show] = useState<Flyer>({});
-  // Close the document before React removes its canvas so a validated first
-  // page can be parked briefly for a matching 204.
+  // 版が一致する 204 応答に備え、検証済みの先頭ページを短時間だけ保持できるように、
+  // React が canvas を取り除く前に文書を閉じる。
   useLayoutEffect(() => {
     if (id === "garden") return;
     const controller = new AbortController();

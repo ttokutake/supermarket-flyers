@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { fujiIssue, paperVersion, readListing } from "./src/delivery.ts";
 import { readPaper } from "./src/fuji-pdf.ts";
 
-// One verified Corso issue per local process. Metadata is never cached.
+// ローカルの各プロセスで保持するのはコルソの検証済みチラシ1号分だけ。メタデータはキャッシュしない。
 const recheckInterval = 60 * 60 * 1000;
 type Paper = Awaited<ReturnType<typeof readPaper>>;
 let recent: (Paper & { key: string; recheckAt: number }) | undefined;
@@ -43,8 +43,8 @@ async function serveFuji(
     const until = paper.until;
     const remaining = until - Date.now();
     if (remaining > 0) {
-      // Corso supplies no validator or size. Fetch on the first view after
-      // one hour, even if the article and PDF URLs have stayed the same.
+      // コルソはキャッシュ検証用の情報もサイズも返さない。記事と PDF の URL が同じでも、
+      // 1時間経過後の最初の表示時に再取得する。
       recent = { key, ...paper, recheckAt: Date.now() + recheckInterval };
       expiry = setTimeout(clearFuji, remaining).unref();
     }
@@ -65,7 +65,7 @@ async function serveFuji(
   res.setHeader("X-Flyer-SHA256", sha256);
   if (lastModified) res.setHeader("X-Flyer-Last-Modified", lastModified);
   if (until > Date.now()) {
-    // Include the issue identity so identical bytes on a new issue still get a 200.
+    // 新しい号なら内容が同じでも 200 を返すよう、号の識別情報を含める。
     const version = paperVersion(key, sha256);
     res.setHeader("X-Flyer-Version", version);
     res.setHeader("X-Flyer-Reuse-Until", until);
@@ -125,7 +125,7 @@ export async function listings(
   ]);
   try {
     if (fuji) {
-      // Serialize the two tabs so a slow response cannot overwrite a refresh.
+      // 遅い応答で更新結果を上書きしないよう、2つのタブからの要求を順番に処理する。
       const request = fujiQueue.then(() =>
         serveFuji(
           res,

@@ -94,8 +94,8 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
     compatibilityDate: config.compatibility_date,
     outboundService,
   };
-  // Only this in-memory entry supplies a clock and a simulated Access context.
-  // The second instance runs the unmodified entry with no authentication.
+  // テスト用の時計と模擬の Access コンテキストを渡すのは、メモリ上のこのエントリだけ。
+  // もう一方のインスタンスでは、元のエントリをそのまま未認証で実行する。
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       host: "127.0.0.1",
@@ -209,7 +209,7 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin !== origin) return route.abort();
-      // Interception precedes Chromium adding Fetch Metadata and Content-Length.
+      // リクエストを捕捉する時点では、Chromium はまだ Fetch Metadata と Content-Length を付けていない。
       if (url.pathname === "/listing/fuji")
         expect(request.postDataBuffer()?.length ?? 0).toBe(0);
       const result = await mf.dispatchFetch(

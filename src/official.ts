@@ -9,7 +9,7 @@ export const sources = {
 export const gardenPrint =
   "https://www.mirainochirashi.net/shellgarden/pdf/top?sid=264528";
 
-// Manually checked store links. Do not collect listings from the provider.
+// 店舗リンクは手動確認済み。配信元から一覧を収集しない。
 const themes = [
   { title: "今月のイチバン", id: 74, start: "2026-12-01", end: "2026-12-31" },
   {
