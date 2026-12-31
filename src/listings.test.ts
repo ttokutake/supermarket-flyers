@@ -70,6 +70,33 @@ test("ヤオコーは店舗・掲載時刻と対象日が合う同じ号の画�
     expect(() => yaokoPages({ data: { ...detail, image2 } }, issue)).toThrow();
 });
 
+test("ヤオコーは上位の号が公開される瞬間に切り替え、公開終了時に次の号へ戻す", () => {
+  const at = (ms: number) => new Date(now.getTime() + ms);
+  const issue = (id: number, start: number, end: number) => ({
+    flyer_id: id,
+    title: "12/21〜12/23",
+    viewer_url: `https://yap-pd.yaoko-net.com/app/flyer/1188/${id}`,
+    datetime_start: at(start).toISOString(),
+    datetime_end: at(end).toISOString(),
+  });
+  const data = {
+    shop_name: "浦和パルコ店",
+    flyers: [issue(1, 10000, 15000), issue(2, 5000, 20000), issue(3, 0, 30000)],
+  };
+  for (const [ms, id, until] of [
+    [4999, "3", 5000],
+    [5000, "2", 10000],
+    [10000, "1", 15000],
+    [15000, "2", 20000],
+    [20000, "3", 30000],
+  ] as const) {
+    expect(yaokoIssue({ data }, at(ms))).toMatchObject({
+      id,
+      endsAt: now.getTime() + until,
+    });
+  }
+});
+
 test("コルソの別の広告や対象外の号を選ばない", () => {
   const list =
     '<p class="date">掲載日：2026-12-18</p><h4><a href="https://urawa-corso.com/shop/item_news.jsp?id=3&shopid=90100&inc=0">富士ガーデンチラシ(12/20～12/24）</a></h4>';
@@ -142,14 +169,16 @@ test("いなげやは店舗ページが案内する有効なスマホ版に限�
   expect(verticalViewer(`${url}&url=bad`)).toBe(false);
 });
 
-test("富士は掲載済みの予告も選べ、販売終了の翌日には除外する", () => {
-  const item = (id: number, dates: string, posted = "2026-12-25") =>
-    `<p class="date">掲載日：${posted}<span class="ico_new">NEW</span></p>
+const fujiItem = (id: number, dates: string, posted = "2026-12-25") =>
+  `<p class="date">掲載日：${posted}<span class="ico_new">NEW</span></p>
     <h4><a href="https://urawa-corso.com/shop/item_news.jsp?id=${id}&shopid=90100&inc=0">富士ガーデンチラシ(${dates}）</a></h4>`;
-  const preview = item(1, "12/29～12/31");
+
+test("富士は掲載済みの予告も選べ、販売終了の翌日には除外する", () => {
+  const preview = fujiItem(1, "12/29～12/31");
   const today = new Date("2026-12-26T23:53:00+09:00");
   expect(fujiArticle(preview, today).period).toBe("12/29〜12/31");
-  const both = preview + item(2, "12/25～12/28") + item(3, "12/20～12/24");
+  const both =
+    preview + fujiItem(2, "12/25～12/28") + fujiItem(3, "12/20～12/24");
   expect(fujiArticle(both, today)).toMatchObject({
     period: "12/25〜12/28",
     periods: ["12/25〜12/28", "12/29〜12/31"],
@@ -173,11 +202,40 @@ test("富士は掲載済みの予告も選べ、販売終了の翌日には除�
     fujiArticle(preview, new Date("2026-12-31T15:00:00Z")),
   ).toThrow();
   for (const dates of ["12/30～1/3", "1/1～1/3"]) {
-    expect(fujiArticle(item(4, dates), today).endsAt).toBe(
+    expect(fujiArticle(fujiItem(4, dates), today).endsAt).toBe(
       Date.parse("2027-01-03T15:00:00Z"),
     );
     expect(() =>
-      fujiArticle(item(4, dates), new Date("2027-01-03T15:00:00Z")),
+      fujiArticle(fujiItem(4, dates), new Date("2027-01-03T15:00:00Z")),
     ).toThrow();
   }
+});
+
+test("富士は現行号を先に並べ、各組の掲載順と同じ期間の最初の記事を保つ", () => {
+  const jan1 = "1/1〜1/3";
+  const dec31 = "12/31〜1/2";
+  const dec30 = "12/30〜12/31";
+  const list =
+    fujiItem(1, jan1) +
+    fujiItem(2, dec31) +
+    fujiItem(3, dec30) +
+    fujiItem(4, dec31);
+  for (const [date, periods] of [
+    ["2026-12-30", [dec30, jan1, dec31]],
+    ["2026-12-31", [dec31, dec30, jan1]],
+    ["2027-01-01", [jan1, dec31]],
+  ] as const) {
+    const at = new Date(`${date}T00:00:00+09:00`);
+    expect(fujiArticle(list, at)).toMatchObject({
+      period: periods[0],
+      periods,
+    });
+    expect(fujiArticle(list, at, encodeURIComponent(dec31)).url).toContain(
+      "?id=2&",
+    );
+  }
+  const newYear = new Date("2027-01-01T00:00:00+09:00");
+  expect(fujiArticle(list, newYear, encodeURIComponent(dec30)).period).toBe(
+    jan1,
+  );
 });

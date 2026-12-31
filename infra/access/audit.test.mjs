@@ -6,7 +6,6 @@ import {
   googleSelector,
   parseDeclaration,
   policySelector,
-  review as reviewPinned,
 } from "./run-declaration.mjs";
 import { lookup, verified } from "./worker.mjs";
 
@@ -14,9 +13,6 @@ const id = (n) => `00000000-0000-4000-8000-00000000000${n}`;
 
 const checkAccess = ({ policyPin, ...env }, ...args) =>
   checkPinnedAccess(policyPin, env, ...args);
-const review = ({ policyPin, ...env }, ...args) =>
-  reviewPinned(policyPin, env, ...args);
-
 test("CI validates the checked-in Access declaration with the workflow parser", () => {
   const raw = readFileSync(new URL("./access.json", import.meta.url), "utf8");
   const declared = JSON.parse(raw);
@@ -26,14 +22,13 @@ test("CI validates the checked-in Access declaration with the workflow parser", 
   const edited = (patch) =>
     `${JSON.stringify({ ...declared, ...patch }, null, 2)}\n`;
   for (const text of [
-    edited({ email_aliases: ["owner"] }),
+    edited({ email_aliases: ["owner", "partner"] }),
     edited({ auto_redirect: false }),
-    edited({ email_aliases: ["owner", "partner", "guest"] }),
     JSON.stringify(declared),
     duplicateVersion,
     edited({ google_idp_selector: "invalid" }),
     edited({ app_hours: 0 }),
-    edited({ policy_hours: 745 }),
+    edited({ policy_hours: 730 }),
     edited({ extra: true }),
   ])
     assert.throws(() => parseDeclaration(text));
@@ -227,74 +222,11 @@ function fixture() {
     precedence: 1,
     auto_redirect: true,
     app_hours: 24,
-    policy_hours: 730,
-    email_aliases: ["owner", "partner"],
     google_idp_selector: googleSelector(env.ACCESS_ACCOUNT_ID, id(3)),
   };
   const raw = (d) => `${JSON.stringify(d, null, 2)}\n`;
   return Object.assign(f, { requests, request, baseline, raw });
 }
-
-test("daily results invalidate ordinary heads and admit only independently verified repairs", async () => {
-  const f = fixture();
-  const original = f.raw(f.baseline);
-  const repair = f.raw({ ...f.baseline, app_hours: 25 });
-  const ordinary = "1".repeat(40);
-  const fix = "2".repeat(40);
-  const daily = {
-    ...f.env,
-    GITHUB_EVENT_NAME: "schedule",
-    HEADS: JSON.stringify([ordinary, fix, "3".repeat(40)]),
-  };
-  const read = (sha) =>
-    new Map([
-      [ordinary, original],
-      [fix, repair],
-    ]).get(sha);
-  const run = (request = f.request) => review(daily, original, read, request);
-  assert.deepEqual(await run(), { main: "match", passed: [ordinary] });
-  f.app.session_duration = "25h";
-  assert.deepEqual(await run(), { main: "APP_DURATION", passed: [fix] });
-  const denied = () => ({ status: 403 });
-  assert.deepEqual(await run(denied), {
-    main: "WORKER_READ_DENIED",
-    passed: [],
-  });
-  const exposed = (url, opts) =>
-    url.endsWith("/listing/fuji")
-      ? { status: 200, headers: new Headers() }
-      : f.request(url, opts);
-  assert.deepEqual((await run(exposed)).passed, []);
-  f.app.session_duration = "24h";
-  assert.deepEqual(await run(exposed), { main: "PUBLIC_LOGIN", passed: [] });
-  assert.deepEqual(await run(), { main: "match", passed: [ordinary] });
-});
-
-test("a PR needs its own declaration and trusted event, even after a passing daily audit", async () => {
-  const f = fixture();
-  const current = f.raw(f.baseline);
-  const sha = "a".repeat(40);
-  const env = {
-    ...f.env,
-    GITHUB_EVENT_NAME: "workflow_run",
-    HEADS: JSON.stringify([sha]),
-  };
-  const run = (patch, raw = current) =>
-    review({ ...env, ...patch }, current, () => raw, f.request);
-  for (const patch of [
-    { GITHUB_EVENT_NAME: "push" },
-    { GITHUB_RUN_ATTEMPT: "2" },
-    { GITHUB_REF_PROTECTED: "false" },
-    { HEADS: JSON.stringify([sha, "b".repeat(40)]) },
-    { HEADS: '["../file"]' },
-  ])
-    await assert.rejects(run(patch));
-  assert.deepEqual((await run({}, null)).passed, []);
-  assert.deepEqual((await run({}, "invalid")).passed, []);
-  assert.equal(f.requests.length, 0);
-  assert.deepEqual((await run({})).passed, [sha]);
-  assert.equal(f.requests.length, 8);
-});
 
 test("failed reads only report a fixed stage, with no response data", async () => {
   for (const [stage, status] of [
@@ -678,13 +610,27 @@ test("read failures stop at the failed GET without exposing API details", async 
   }
 });
 
+test("only the previous main can use the exact old policy fields", async () => {
+  const f = fixture();
+  const current = f.raw(f.baseline);
+  const { google_idp_selector, ...app } = f.baseline;
+  const previous = f.raw({
+    ...app,
+    policy_hours: 730,
+    email_aliases: ["owner", "partner"],
+    google_idp_selector,
+  });
+  assert.throws(() => parseDeclaration(previous));
+  const result = await checkAccess(f.env, previous, current, f.request);
+  assert.equal(result.status, "MATCH: DECLARED");
+});
+
 test("a proposal cannot replace the trusted identity or precedence", async () => {
   const f = fixture();
   for (const patch of [
     { google_idp_selector: "0".repeat(64) },
     { precedence: 2 },
     { policyPin: "a".repeat(64) },
-    { policy_hours: 24 },
     { auto_redirect: false },
   ]) {
     const result = await checkAccess(
@@ -791,6 +737,7 @@ test("missing token or untrusted run never starts a request", async () => {
   for (const patch of [
     { CLOUDFLARE_API_TOKEN: "" },
     { GITHUB_REF_PROTECTED: "false" },
+    { GITHUB_REF: "refs/heads/topic" },
     { GITHUB_RUN_ATTEMPT: "2" },
     { GITHUB_REPOSITORY_ID: "1" },
   ]) {

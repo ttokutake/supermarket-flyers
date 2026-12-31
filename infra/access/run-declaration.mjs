@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { audit } from "./audit.mjs";
 import { checked } from "./validation.mjs";
 import { lookup } from "./worker.mjs";
 
-// Only trusted main supplies the pin. Never read it from the PR or environment.
+// Only trusted main supplies the pin. Never read it from the declaration or environment.
 const trustedPolicyPin =
   "f1d9419e8c306694a83fdb86eaa2afcf99a73396816546bb7ac27611e9082b5e";
 const repo = "ttokutake/supermarket-flyers";
@@ -14,7 +14,7 @@ const hex = (v, n) =>
   typeof v === "string" && v.length === n && /^[a-f0-9]+$/.test(v);
 const hours = (n) => Number.isInteger(n) && n >= 1 && n <= 744;
 
-export function parseDeclaration(raw) {
+export function parseDeclaration(raw, previous = false) {
   checked(typeof raw === "string" && raw.length <= 1024);
   const d = JSON.parse(raw);
   const canonical = {
@@ -25,9 +25,12 @@ export function parseDeclaration(raw) {
     precedence: d.precedence,
     auto_redirect: true,
     app_hours: d.app_hours,
-    // Keep v1 byte-compatible for the existing trusted-main reviewer.
-    policy_hours: 730,
-    email_aliases: ["owner", "partner"],
+    // Only the first push after removal has these fields in its parent.
+    ...(previous &&
+      Object.hasOwn(d, "policy_hours") && {
+        policy_hours: 730,
+        email_aliases: ["owner", "partner"],
+      }),
     google_idp_selector: d.google_idp_selector,
   };
   checked(
@@ -112,7 +115,7 @@ export async function checkAccess(
   const progress = { stage: "CONTEXT" };
   try {
     checked(credentials(env));
-    const trusted = parseDeclaration(trustedRaw);
+    const trusted = parseDeclaration(trustedRaw, true);
     const proposed = parseDeclaration(proposedRaw);
     checked(
       trusted.google_idp_selector === proposed.google_idp_selector &&
@@ -146,71 +149,8 @@ export async function checkAccess(
   }
 }
 
-// Only a fresh comparison against the individual PR can approve its SHA.
-// App duration differences are the only drift the declaration alone can repair.
-export async function review(
-  policyPin,
-  env,
-  current,
-  proposal,
-  request = fetch,
-) {
-  const heads = JSON.parse(env.HEADS);
-  const daily = env.GITHUB_EVENT_NAME === "schedule";
-  checked(
-    credentials(env) && (daily || env.GITHUB_EVENT_NAME === "workflow_run"),
-  );
-  checked(
-    Array.isArray(heads) &&
-      heads.every((h) => hex(h, 40)) &&
-      (daily || heads.length <= 1),
-  );
-  let main = "unchecked";
-  const passed = [];
-  if (daily) {
-    let reason;
-    const result = await checkAccess(
-      policyPin,
-      env,
-      current,
-      current,
-      request,
-      (stage) => {
-        reason = stage;
-      },
-    );
-    main = result.status === "MATCH: DECLARED" ? "match" : reason;
-    console.log("main", result.status, reason ?? "");
-    if (!["match", "APP_DURATION"].includes(main)) return { main, passed };
-  }
-  for (const sha of heads) {
-    const raw = proposal(sha);
-    if (!raw) {
-      console.error(sha, "STOP: MISSING_DECLARATION");
-      continue;
-    }
-    const result = await checkAccess(
-      policyPin,
-      env,
-      current,
-      raw,
-      request,
-      (stage) => console.error(sha, "Access check stopped at", stage),
-    );
-    console.log(sha, result.status);
-    if (result.status === "MATCH: DECLARED") passed.push(sha);
-  }
-  return { main, passed };
-}
-
 async function run() {
-  const {
-    GITHUB_EVENT_NAME,
-    GITHUB_SHA,
-    GITHUB_EVENT_PATH,
-    RUNNER_TEMP,
-    GITHUB_OUTPUT,
-  } = process.env;
+  const { GITHUB_EVENT_NAME, GITHUB_SHA, GITHUB_EVENT_PATH } = process.env;
   const path = "infra/access/access.json";
   const git = (...args) =>
     execFileSync("git", args, {
@@ -223,38 +163,29 @@ async function run() {
   checked(process.argv.length === 3);
   const mode = process.argv[2];
   const current = readFileSync(path, "utf8");
-  if (mode === "review") {
-    const { main, passed } = await review(
-      trustedPolicyPin,
-      process.env,
-      current,
-      (sha) => {
-        try {
-          return readFileSync(`${RUNNER_TEMP}/${sha}.json`, "utf8");
-        } catch {
-          return null;
-        }
-      },
+  let trusted = current;
+  if (mode === "main") {
+    checked(GITHUB_EVENT_NAME === "push");
+    const { before } = JSON.parse(readFileSync(GITHUB_EVENT_PATH, "utf8"));
+    checked(hex(before, 40) && before !== GITHUB_SHA);
+    git("merge-base", "--is-ancestor", before, GITHUB_SHA);
+    trusted = git("show", `${before}:${path}`);
+  } else {
+    checked(
+      mode === "audit" &&
+        (GITHUB_EVENT_NAME === "schedule" ||
+          GITHUB_EVENT_NAME === "workflow_dispatch"),
     );
-    appendFileSync(
-      GITHUB_OUTPUT,
-      `main=${main}\npassed=${JSON.stringify(passed)}\n`,
-    );
-    return;
   }
-  checked(mode === "main" && GITHUB_EVENT_NAME === "push");
-  const { before } = JSON.parse(readFileSync(GITHUB_EVENT_PATH, "utf8"));
-  checked(hex(before, 40) && before !== GITHUB_SHA);
-  git("merge-base", "--is-ancestor", before, GITHUB_SHA);
   const result = await checkAccess(
     trustedPolicyPin,
     process.env,
-    git("show", `${before}:${path}`),
+    trusted,
     current,
     fetch,
     (stage) => console.error(`Access check stopped at ${stage}`),
   );
-  console.log(result.status);
+  console.log("main", result.status);
   process.exitCode = result.status === "MATCH: DECLARED" ? 0 : 1;
 }
 

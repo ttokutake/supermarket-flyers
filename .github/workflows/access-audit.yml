@@ -1,25 +1,35 @@
 name: Production Access audit
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "17 22 * * *" # 07:17 JST
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   audit:
-    if: github.ref == 'refs/heads/main' && github.ref_protected
+    if: >-
+      github.repository == 'ttokutake/supermarket-flyers' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.run_attempt == '1'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment: cloudflare-read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: "26"
           package-manager-cache: false
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
       - name: Check the Access declaration against production
-        run: node infra/access/run-declaration.mjs main
+        run: node infra/access/run-declaration.mjs audit
         env:
           ACCESS_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
