@@ -610,7 +610,7 @@ test("read failures stop at the failed GET without exposing API details", async 
   }
 });
 
-test("only the previous main can use the exact old policy fields", async () => {
+test("変更前の main にも旧ポリシー項目を認めず、通信前に停止する", async () => {
   const f = fixture();
   const current = f.raw(f.baseline);
   const { google_idp_selector, ...app } = f.baseline;
@@ -620,9 +620,9 @@ test("only the previous main can use the exact old policy fields", async () => {
     email_aliases: ["owner", "partner"],
     google_idp_selector,
   });
-  assert.throws(() => parseDeclaration(previous));
   const result = await checkAccess(f.env, previous, current, f.request);
-  assert.equal(result.status, "MATCH: DECLARED");
+  assert.equal(result.status, "STOP: ACCESS_SCOPE_OR_SCHEMA");
+  assert.equal(f.requests.length, 0);
 });
 
 test("a proposal cannot replace the trusted identity or precedence", async () => {
