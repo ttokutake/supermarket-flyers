@@ -12,7 +12,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 4188 --strictPort",
     "build": "vite build --base ./ && node infra/package-worker.mjs",
     "lint": "biome ci .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc",
     "check:files": "knip --files",
     "check": "pnpm lint && pnpm check:files && pnpm typecheck",
     "test": "vitest run src",

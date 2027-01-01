@@ -9,7 +9,18 @@
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space" },
-  "linter": { "enabled": true, "rules": { "preset": "recommended" } },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "noUnusedFunctionParameters": "error"
+      },
+      "suspicious": { "noDuplicateSelectors": "error" }
+    }
+  },
   "overrides": [
     {
       "includes": ["infra/access/access.json"],

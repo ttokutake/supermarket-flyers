@@ -43,7 +43,7 @@ node --permission --allow-fs-read="$PWD/infra/access" infra/access/audit.test.mj
 
 ポリシーの本文、許可先、利用数、他アプリへの割り当ては監査しません。アプリの監査だけでは実効期限や利用者を証明できません。
 
-PR では実環境に接続せず、宣言と模擬 API をテストします。保護された main では `verify` 成功後に [CI の `audit` ジョブ](../.github/workflows/ci.yml) が変更前の宣言と本番を確認します。不一致や読取失敗時は配信を止めます。
+PR では実環境に接続せず、宣言と模擬 API をテストします。保護された main では `verify` 成功後に [CI の `audit` ジョブ](../.github/workflows/ci.yml) が変更前後の宣言を同じ形式で検証し、本番設定と照合します。不一致や読取失敗時は配信を止めます。
 
 [日次監査](../.github/workflows/access-audit.yml) は毎日 07:17 JST に main と本番を照合します。手動確認には同じワークフローの main を選びます。どちらも読み取り専用です。[定期実行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) の遅延や停止を見分けるには、`schedule` の当日分の実行 ID、結論、`main MATCH: DECLARED` を確認します。
 
