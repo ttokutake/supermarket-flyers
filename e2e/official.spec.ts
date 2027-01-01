@@ -135,8 +135,15 @@ for (const [width, height] of [
         ).toBe(width);
         broken = true;
         await page.locator("#refresh").click();
-        await expect(page.locator("#go")).toBeVisible();
+        await expect(page.locator("#reason")).toHaveText(
+          "紙面を表示できませんでした。",
+        );
         expect(refresh).toBe(2);
+      }
+      if (store.id === "inageya") {
+        await expect(page.locator("#reason")).toHaveText(
+          "掲載中のチラシを確認できませんでした。",
+        );
       }
       if (store.id !== "yaoko" && store.id !== "garden") {
         await expect(page.locator("#go")).toHaveAttribute(

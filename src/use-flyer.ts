@@ -184,7 +184,7 @@ export function useFlyer(id: Store["id"], refresh: boolean, selected?: string) {
         error:
           id === "fuji"
             ? "コルソの「ショップニュース」で富士ガーデンのチラシを選んでください。"
-            : "掲載期間内の紙面を確認できませんでした。公式サイトでご確認ください。",
+            : "掲載中のチラシを確認できませんでした。",
       });
     });
     return () => controller.abort();
@@ -196,7 +196,7 @@ export function useFlyer(id: Store["id"], refresh: boolean, selected?: string) {
     show((prev) => ({
       ...prev,
       pages: undefined,
-      error: "紙面を表示できませんでした。公式サイトでご確認ください。",
+      error: "紙面を表示できませんでした。",
     }));
   }, [id]);
   return { ...flyer, failed };
