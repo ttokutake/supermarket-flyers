@@ -38,6 +38,7 @@ for (const path of [
   "/apple-touch-icon.png",
   "/icon-192.png",
   "/icon-512.png",
+  "/icon-maskable-512.png",
   ...assets.map((name) => `/assets/${name}`),
   ...Object.keys(renderer).map((name) => `/fuji-reader/${name}`),
 ]) {
