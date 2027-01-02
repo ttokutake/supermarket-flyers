@@ -277,8 +277,17 @@ test("ザ・ガーデンは印刷版の読み込みが遅い時だけ直接リ�
       "src",
       gardenPrint,
     );
+    const status = page.getByRole("status");
+    const spinner = status.locator('.spinner[aria-hidden="true"]');
+    await expect(status).toHaveText("公式チラシを読み込んでいます…");
+    await expect(spinner).toBeVisible();
+    await expect(spinner).toHaveCSS("animation-name", "spin");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(spinner).toHaveCSS("animation-name", "none");
+    await expect(spinner).toBeVisible();
     await expect(fallback).toHaveCount(0);
     await page.clock.fastForward(11000);
+    await expect(spinner).toHaveCount(0);
     await expect(fallback).toHaveAttribute("href", gardenPrint);
     await expect(page.locator("#official")).toHaveAttribute(
       "href",
