@@ -161,6 +161,7 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
       "/apple-touch-icon.png",
       "/icon-192.png",
       "/icon-512.png",
+      "/icon-maskable-512.png",
       ...assets,
       "/listing/fuji",
     ]) {
@@ -186,14 +187,22 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
       icons: [
         { src: "/icon-192.png", sizes: "192x192" },
         { src: "/icon-512.png", sizes: "512x512" },
+        {
+          src: "/icon-maskable-512.png",
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "maskable",
+        },
       ],
     });
     for (const [name, size] of [
       ["apple-touch-icon", 180],
       ["icon-192", 192],
       ["icon-512", 512],
+      ["icon-maskable-512", 512],
     ] as const) {
       const icon = await mf.dispatchFetch(`${origin}/${name}.png`);
+      expect(icon.status).toBe(200);
       expect(icon.headers.get("content-type")).toBe("image/png");
       expect(icon.headers.get("cache-control")).toBe("private, no-store");
       const png = Buffer.from(await icon.arrayBuffer());
@@ -202,6 +211,34 @@ test("配信する Worker で認証、PDF描画、再利用、掲載期限を確
         size,
         size,
       ]);
+      if (name === "icon-maskable-512") {
+        // 四隅まで不透明で、背景以外の絵柄は直径80%の安全円に収まる。
+        const radius = await page.evaluate(
+          async (src) => {
+            const img = new Image();
+            img.src = src;
+            await img.decode();
+            const n = img.naturalWidth;
+            const ctx = new OffscreenCanvas(n, n).getContext("2d");
+            if (!ctx) throw Error("描画できません");
+            ctx.drawImage(img, 0, 0);
+            const { data } = ctx.getImageData(0, 0, n, n);
+            const pixels = new Uint32Array(data.buffer);
+            let max = 0;
+            for (let i = 0; i < pixels.length; i++) {
+              if (data[i * 4 + 3] !== 255) throw Error("透明な画素があります");
+              if (pixels[i] === pixels[0]) continue;
+              const x = (i % n) + 0.5 - n / 2;
+              const y = Math.floor(i / n) + 0.5 - n / 2;
+              max = Math.max(max, Math.hypot(x, y));
+            }
+            return max;
+          },
+          `data:image/png;base64,${png.toString("base64")}`,
+        );
+        expect(radius).toBeGreaterThan(0);
+        expect(radius).toBeLessThanOrEqual(size * 0.4);
+      }
     }
     await page.clock.setFixedTime(clock);
     await page.setViewportSize({ width: 390, height: 844 });
