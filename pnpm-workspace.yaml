@@ -1,3 +1,14 @@
 minimumReleaseAge: 4320
 minimumReleaseAgeStrict: true
 minimumReleaseAgeIgnoreMissingTime: false
+
+# 初版のみ。2027年1月5日16:07（日本時間）以降にこの例外を削除する。
+minimumReleaseAgeExclude:
+  - "@ttokutake/unused-check@0.1.0"
+  - "@ttokutake/unused-check-darwin-arm64@0.1.0"
+  - "@ttokutake/unused-check-linux-arm64-gnu@0.1.0"
+  - "@ttokutake/unused-check-linux-arm64-musl@0.1.0"
+  - "@ttokutake/unused-check-linux-x64-gnu@0.1.0"
+  - "@ttokutake/unused-check-linux-x64-musl@0.1.0"
+  - "@ttokutake/unused-check-win32-arm64@0.1.0"
+  - "@ttokutake/unused-check-win32-x64@0.1.0"
