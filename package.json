@@ -13,7 +13,7 @@
     "build": "vite build --base ./ && node infra/package-worker.mjs",
     "lint": "biome ci .",
     "typecheck": "tsc",
-    "check:files": "knip --files",
+    "check:files": "unused-check --files",
     "check": "pnpm lint && pnpm check:files && pnpm typecheck",
     "test": "vitest run src",
     "test:e2e": "playwright test"
@@ -21,10 +21,10 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@playwright/test": "1.65.2",
+    "@ttokutake/unused-check": "0.1.0",
     "@types/node": "26.6.11",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "knip": "6.57.0",
     "typescript": "6.0.3",
     "vite": "8.4.1",
     "vitest": "4.1.12"

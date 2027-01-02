@@ -25,4 +25,6 @@ pnpm build
 pnpm test:e2e
 ```
 
+`pnpm check:files` は Git の追跡対象を調べます。新しいファイルは `git add` してから確認してください。macOS では Apple Silicon と ARM64 版 Node.js が必要です。
+
 E2E はビルドした Worker とポート 4296 の専用プレビューを使います。初回は `pnpm exec playwright install chromium` を実行します。Windows でインストール済みの Edge を使う場合は、代わりに PowerShell で `$env:FLYERS_BROWSER_CHANNEL = "msedge"` を設定します。
