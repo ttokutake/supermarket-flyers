@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Loading } from "./loading";
 import type { Pages } from "./use-flyer";
 
 function useZoom() {
@@ -137,7 +138,7 @@ export function Paper({
   return (
     <>
       <div id="notice" role="status">
-        {!ready && "紙面を読み込んでいます…"}
+        {!ready && <Loading label="紙面を読み込んでいます…" />}
       </div>
       <div className="tools" id="controls" hidden={!ready}>
         <div>

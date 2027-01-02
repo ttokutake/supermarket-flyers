@@ -8,6 +8,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import basket from "./basket.svg?inline";
+import { Loading } from "./loading";
 import { Market } from "./market";
 import { gardenPrint, gardenThemes, sources } from "./official";
 import { Paper } from "./paper";
@@ -48,7 +49,7 @@ function Viewer({ url, title }: { url: string; title: string }) {
   return (
     <>
       <div id="notice" role="status">
-        {status === "loading" && "公式チラシを読み込んでいます…"}
+        {status === "loading" && <Loading />}
         {status === "slow" &&
           (printed ? (
             <>
@@ -157,7 +158,7 @@ function Shop({
         <Viewer url={frame} title={origin} />
       ) : (
         <div id="notice" role="status">
-          公式チラシを読み込んでいます…
+          <Loading />
         </div>
       )}
       <nav id="themes" aria-label="浦和店の特集" hidden={!themes.length}>
